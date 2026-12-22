@@ -8,15 +8,15 @@ The Python here is the reference for the Rust mind the page runs (`mind/`). One 
    head;
 4. the moment's pay is the room's (meal, treat, stroke, sleep, hit), the curiosity pay
    (boredom falls with the surprise on the map, and that fall is paid as a meal is by hunger)
-   and a fright where the hand comes at the body fast;
+   and a fright where the hand comes at the body fast or lifts a Mochi that trusts it little;
 5. its mood and its trust move with what the moment brought, and fill the sense `heart`;
 6. the memory of heard words fills the sense `recall` (`recall.py`);
 7. the brain lives the moment and answers its six slots.
 
 The heart. Mood is how it is with itself: it follows its ease (1 less its heaviest need) and is
 lifted or lowered by every pay. Trust is what the hand and the treats of its player were to it:
-strokes, treats and a calm hand near it raise it, a hand that comes at it fast and a hit with
-the hand close lower it. Both are born rules (spec `mind.heart`) on what was lived, and the
+strokes, treats and a calm hand near it raise it; a hand that comes at it fast, a hand that
+picks it up while it trusts little, and a hit with the hand close lower it. Both are born rules (spec `mind.heart`) on what was lived, and the
 brain takes them as a sense: what a happy, a sad, a trusting or a shy Mochi does is learned
 (`mother.py`). The gene `heart=False` holds both at their first values.
 
@@ -74,11 +74,14 @@ GENES = {
     "recall": True,        # the memory of heard words shows what was paid after a word
     "recite": float(RULES["said"]["recite"]),          # the chance an utterance with no word for the moment is a word
     "rest_every": int(RULES["sleep"]["rest_every"]),   # moments between two rests while asleep
+    "taught_by": "all",    # the pay the brain learns from: "all", or "player" for what its player
+                           # did to it alone (treat, stroke, fright, hit)
     "near": 0.3,           # metres within which a thing is the focus's thing
     "ahead": 0.26,         # radians around the head's direction the eyes rest on with no focus
 }
 SILENT_LOOK = {name: np.zeros((1, LOOK.widths[name])) for name in READINGS}
 MOOD, TRUST, FRIGHT = (RULES["heart"][k] for k in ("mood", "trust", "fright"))
+PLAYERS_PAY = ("treat", "stroke", "fright", "hit")    # the pay a player's hand and button give
 WEIGHTS = np.array(MOOD["weights"], dtype=float)
 
 
@@ -88,6 +91,8 @@ class Mind:
         if unknown:
             raise ValueError(f"no gene {sorted(unknown)[0]!r}")
         self.gene = {**GENES, **genes}
+        if self.gene["taught_by"] not in ("all", "player"):
+            raise ValueError(f"taught_by is \"all\" or \"player\", not {self.gene['taught_by']!r}")
         self.brain, self.room, self.home = brain, room, brain.space
         self.rng = np.random.default_rng((seed, 5))
         self.call = adapted(EAR.code(made_up(np.random.default_rng((seed, 6)))))
@@ -113,6 +118,7 @@ class Mind:
         self.things: list = []              # the map's things in the body's frame
         self.own = np.zeros(len(SLOTS), dtype=int)   # the brain's own answers of the last moment
         self.attended: tuple = (None, False)  # the thing the eyes rest on; whether the focus chose it
+        self.pointed: list | None = None    # the kind the hand last showed, and the moments since
         self.view: dict = {}
         self.moments = 0
 
@@ -125,16 +131,27 @@ class Mind:
         taken = self.gene["repertoire"] and self.repertoire.hear(heard)
         if self.gene["repertoire"] and self.gene["recall"]:
             arrive = float(RULES["recall"]["arrive"])
-            self.recall.heard(self._shown(), {int(t["kind"]) for t in self.things
-                                               if t["distance"] <= arrive})
+            shown = None if self.pointed is None else self.pointed[0]
+            self.recall.heard(shown, {int(t["kind"]) for t in self.things
+                                      if t["distance"] <= arrive})
         return taken
 
     def _shown(self) -> int | None:
-        """The kind of the thing the eyes rest on where the hand, in view, is at it."""
+        """The kind of the thing the hand shows: the thing the eyes rest on where the hand, in
+        view, is at it, or the thing nearest the hand where the eyes rest on the hand itself. A
+        word names what was shown within `name_before` moments before it reached the ear: a
+        spoken word arrives after it was begun, and the eyes move on."""
         thing = self.attended[0]
-        if thing is None or thing["kind"] in NAMELESS:
+        if thing is None:
             return None
         at = float(RULES["recall"]["show_range"])
+        if thing["kind"] == KIND["hand"]:
+            by = [(float(np.linalg.norm(t["place"] - thing["place"])), int(t["kind"]))
+                  for t in self.things if t["kind"] not in NAMELESS] if thing["seen"] else []
+            by = [(far, kind) for far, kind in by if far <= at]
+            return min(by)[1] if by else None
+        if thing["kind"] in NAMELESS:
+            return None
         hands = [t for t in self.things if t["kind"] == KIND["hand"] and t["seen"]]
         if any(np.linalg.norm(hand["place"] - thing["place"]) <= at for hand in hands):
             return int(thing["kind"])
@@ -165,6 +182,8 @@ class Mind:
             self.hand_at = place
         else:
             self.hand_at = None
+        if "lifted" in events and self.trust < FRIGHT["lift_trust"]:
+            fright = True                   # taken off the floor by a hand it does not trust
         if fright:
             self.since_fright = 0
             total += float(FRIGHT["pay"])
@@ -346,6 +365,7 @@ class Mind:
         self.things = []
         self.recall.forget()
         self.hand_at = None
+        self.pointed = None
 
     def sense(self, sensed) -> None:
         """The first half of a moment: the eye's reports reach the map, and the moment's
@@ -357,6 +377,13 @@ class Mind:
                     lit=np.asarray(sensed.lit, dtype=bool))
         things = self.things = self._read_map(at, heading, sensed.seen)
         thing, focused = self.attended = self._attended(things, sensed.head)
+        shown = self._shown()
+        if shown is not None:
+            self.pointed = [shown, 0]
+        elif self.pointed is not None:
+            self.pointed[1] += 1
+            if self.pointed[1] > int(RULES["recall"]["name_before"]):
+                self.pointed = None
         head = float(sensed.head)
         turn_to = thing["bearing"] if focused else 0.0
         room.set_head(turn_to)
@@ -377,6 +404,8 @@ class Mind:
         if self._heart(sensed, at, float(sum(pay.values()))):
             pay["fright"] = float(FRIGHT["pay"])
         total = float(sum(pay.values()))
+        taught = total if self.gene["taught_by"] == "all" else float(
+            sum(pay.get(part, 0.0) for part in PLAYERS_PAY))
         wanted = self.recall.wanted
         self.reached = wanted is not None and any(
             t["kind"] == wanted[0] and t["distance"] <= RULES["recall"]["arrive"] for t in things)
@@ -401,7 +430,7 @@ class Mind:
             self.asleep_for > 0 and sensed.body[5] > 0.5)
         self.asleep_for = self.asleep_for + 1 if asleep else 0
         rest = True if asleep and self.asleep_for % self.gene["rest_every"] == 1 else None
-        self.now = (observation, pay, total, rest, thing, at, heading)
+        self.now = (observation, pay, total, rest, thing, at, heading, taught)
 
     def row(self) -> np.ndarray:
         """The brain's whole observation of the moment `sense` made (`rows.whole`)."""
@@ -414,14 +443,14 @@ class Mind:
         teaches: lessons are given in the classroom, from the rows of many lives. `self.own`
         holds the brain's own answers, which a led body does not take."""
         brain, room = self.brain, self.room
-        observation, pay, total, rest, thing, at, heading = self.now
+        observation, pay, total, rest, thing, at, heading, taught = self.now
         if mode == "alone":
             self._heat()
-            own = brain.live(observation, reward=[total] if self.pending else None, rest=rest)
+            own = brain.live(observation, reward=[taught] if self.pending else None, rest=rest)
             self.pending = True
         elif mode in ("free", "led"):
             if self.pending:   # the outcome of its last act alone
-                brain.learn([total], [False], observation)
+                brain.learn([taught], [False], observation)
                 self.pending = False
             own = brain.act(observation, greedy=mode == "led")
         else:
@@ -458,6 +487,7 @@ class Mind:
             "said": self.said,
             "mood": self.mood, "trust": self.trust, "fright": "fright" in pay,
             "recall": dict(self.recall.shown(), event=self.recall.event),
+            "shown": None if self.pointed is None or self.pointed[1] else int(self.pointed[0]),
             "resting": bool(rest), "mode": mode, "at": at, "heading": heading,
         }
         self.recall.event = None

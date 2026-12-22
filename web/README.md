@@ -38,7 +38,7 @@ Without `mochi_voice.wasm` the microphone reaches nobody, and its icon shows a s
 The page shows the room, one big button and two small icons, and no text beside them. A new Mochi is in the room at the first visit.
 
 - **Treat**, the big button or the space bar: gives Mochi a treat.
-- **The pointer** is your hand in the room at all times. Drag a toy to carry it. Move slowly over Mochi to stroke.
+- **The pointer** is your hand in the room at all times. Move slowly over Mochi to stroke. Tap a thing to use it: a lever gives food, a bell rings, a lamp and a radio switch, a wind-up mouse runs. Press and move to carry: a toy follows the hand, and a toy let go while the hand moves fast is thrown. Press on Mochi and move, and the hand picks Mochi up and carries it; let go, and it is set down. Hold the hand at a thing to show it: while Mochi looks at the thing or at your hand, a soft light lies under the thing, and a word said in these moments is a name for it.
 - **The toy box**, the first icon: pick a colour and a size, then drag a toy into the room, or tap a toy and tap the floor. To take a toy out of the room, carry it back onto the toy box. Escape puts the toy box away.
 - **The microphone**, the second icon: one press turns it on, the next turns it off. The sound stays in your browser. A stroke through the icon means that the browser gave no microphone or that the page has no ear module.
 
@@ -118,7 +118,7 @@ With `?bridge=1` in the address the page starts `js/sim-bridge.worker.js` in the
 | `js/things.js` | a mesh for every kind of thing, built in code |
 | `js/look.js` | a Mochi's look from its seed, its mesh and its poses |
 | `js/thumbs.js` | small pictures of things for the toy box, the thought bubble and the name plate |
-| `js/input.js` | the hand, carrying and placing toys, and the light dot of `?dev=1` |
+| `js/input.js` | the hand: tapping, carrying and throwing toys, carrying Mochi, placing toys, and the light dot of `?dev=1` |
 | `js/overlays.js` | the mind panel and the marks in the room, for `?dev=1` |
 | `js/ui.js` | treat button, toy box, and the message when the room cannot open |
 | `js/audio.js`, `js/ear-worklet.js` | the page's small sounds and the microphone |

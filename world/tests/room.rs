@@ -3,7 +3,7 @@
 
 use mochi_world::math::{wrap, Rng, PI};
 use mochi_world::spec::{CELLS_X, CELLS_Z};
-use mochi_world::world::{HIT_SPEED, LEVER_COOL};
+use mochi_world::world::{HIT_SPEED, LEVER_COOL, TOSS_SPEED};
 use mochi_world::{cell_centre, spec, AddThing, EventKind, Kind, Pay, Senses, World};
 
 const STAY: [u8; 6] = [1, 1, 0, 1, 0, 0];
@@ -69,7 +69,8 @@ fn the_contract_is_read() {
     assert_eq!(sp.meal, 0.25);
     assert_eq!(sp.sleep_fall, 3.0);
     assert_eq!(sp.pay_treat, 2.0);
-    assert_eq!(sp.pay_stroke, 0.3);
+    assert_eq!(sp.pay_stroke_gain, 4.0);
+    assert_eq!(sp.lonely_stroke, 0.15);
     assert_eq!(sp.pay_meal_gain, 4.0);
     assert_eq!(sp.pay_hit_gain, 2.0);
     assert_eq!(sp.action_widths, [3, 3, 2, 3, 2, 2]);
@@ -576,11 +577,14 @@ fn the_radio_sounds_while_it_is_on() {
     assert!(sounds.iter().all(|e| e.id == radio && e.v >= 0.0 && e.v < 8.0));
     assert_ne!(sounds[0].v, sounds[1].v, "the pattern moves on");
 
-    // The hand pressing down on the radio switches it off.
+    // The hand's finger on the radio switches it off; the hand held on it switches nothing.
     w.message("{\"hand\": {\"pos\": [1.0, 0.3, 1.0], \"down\": false}}");
     run(&mut w, STAY, 2);
     w.message("{\"hand\": {\"pos\": [1.0, 0.3, 1.0], \"down\": true}}");
-    assert_eq!(w.thing(radio).unwrap().state, 0.0, "the pressing hand switches the radio");
+    run(&mut w, STAY, 2);
+    assert_eq!(w.thing(radio).unwrap().state, 1.0, "a pressing hand alone switches nothing");
+    w.message(&format!("{{\"poke\": {{\"id\": {radio}}}}}"));
+    assert_eq!(w.thing(radio).unwrap().state, 0.0, "the poke switches the radio");
     let s = run(&mut w, STAY, 50);
     assert_eq!(happened(&s, EventKind::Sound), 0);
 }
@@ -700,14 +704,14 @@ fn a_treat_from_the_hand_is_taken_with_the_mouth() {
 }
 
 #[test]
-fn a_stroke_pays_point_three() {
+fn a_stroke_pays_by_the_loneliness_it_takes() {
     let mut w = World::new(22);
     w.set_needs([0.0, 0.0, 0.0, 0.6, 0.0]);
     run(&mut w, STAY, 3);
     let lonely = w.needs()[3];
     w.message("{\"stroke\": {}}");
     let s = run(&mut w, STAY, 1);
-    assert_eq!(s[0].pay.stroke, 0.3);
+    assert!(close(s[0].pay.stroke, 0.6, 1e-6), "4 times a fall of 0.15: {}", s[0].pay.stroke);
     assert_eq!(s[0].touch[10], 1.0, "touch reports the stroke");
     assert!(close(lonely - w.needs()[3], 0.15, 0.002), "loneliness fell by {}", lonely - w.needs()[3]);
     assert!(w.since()[3] < 0.2);
@@ -715,8 +719,25 @@ fn a_stroke_pays_point_three() {
     assert_eq!(sum_pay(&s).stroke, 0.0);
     assert_eq!(s[1].touch[10], 0.0);
 
+    // A Mochi that is not lonely feels a stroke and is paid nothing for it: no pay without end.
+    let mut w = World::new(22);
+    w.set_needs([0.0, 0.0, 0.0, 0.0, 0.0]);
+    w.message("{\"stroke\": {}}");
+    let s = run(&mut w, STAY, 1);
+    assert!(s[0].pay.stroke < 1e-3, "a stroke at no loneliness pays {}", s[0].pay.stroke);
+    assert_eq!(s[0].touch[10], 1.0, "it is felt all the same");
+    assert_eq!(happened(&s, EventKind::Stroke), 1, "and told");
+
+    // A little loneliness: the pay is 4 times what there was to take.
+    let mut w = World::new(22);
+    w.set_needs([0.0, 0.0, 0.0, 0.05, 0.0]);
+    w.message("{\"stroke\": {}}");
+    let s = run(&mut w, STAY, 1);
+    assert!(close(s[0].pay.stroke, 0.2, 0.01), "4 times 0.05: {}", s[0].pay.stroke);
+
     // A second stroke inside one second is felt and not paid.
     let mut w = World::new(22);
+    w.set_needs([0.0, 0.0, 0.0, 0.6, 0.0]);
     w.message("{\"stroke\": {}}");
     run(&mut w, STAY, 2);
     w.message("{\"stroke\": {}}");
@@ -726,6 +747,7 @@ fn a_stroke_pays_point_three() {
 
     // The hand moving slowly on top of Mochi strokes.
     let mut w = World::new(22);
+    w.set_needs([0.0, 0.0, 0.0, 0.9, 0.0]);
     w.message("{\"hand\": {\"pos\": [2.0, 0.33, 1.6], \"down\": true}}");
     run(&mut w, STAY, 5);
     let mut paid = 0.0;
@@ -735,8 +757,8 @@ fn a_stroke_pays_point_three() {
         paid += w.moment().pay.stroke;
     }
     assert!(
-        close(paid, 0.3, 1e-6) || close(paid, 0.6, 1e-6) || close(paid, 0.9, 1e-6),
-        "2.4 s of slow strokes pay 0.3 each, at most one a second: {paid}"
+        close(paid, 0.6, 1e-5) || close(paid, 1.2, 1e-5) || close(paid, 1.8, 1e-5),
+        "2.4 s of slow strokes on a lonely Mochi pay 0.6 each, at most one a second: {paid}"
     );
     let m = w.mochi();
     assert!(close(m.pos[0], 2.0, 0.02) && close(m.pos[1], 0.12, 0.01), "the stroking hand does not push Mochi");
@@ -794,14 +816,31 @@ fn a_fall_from_the_box_at_speed_adds_pain_and_a_negative_hit() {
     assert_eq!(sum_pay(&s).hit, 0.0);
     assert_eq!(w.needs()[4], 0.0);
 
-    // A hand that strikes fast hurts.
+    // A pressed hand that strikes fast hurts.
     let mut w = World::new(23);
-    w.message("{\"hand\": {\"pos\": [1.0, 0.12, 1.6], \"down\": false}}");
+    w.message("{\"hand\": {\"pos\": [1.0, 0.12, 1.6], \"down\": true}}");
     run(&mut w, STAY, 2);
-    w.message("{\"hand\": {\"pos\": [3.0, 0.12, 1.6], \"down\": false}}");
+    w.message("{\"hand\": {\"pos\": [3.0, 0.12, 1.6], \"down\": true}}");
     let s = run(&mut w, STAY, 6);
     assert!(sum_pay(&s).hit < 0.0, "a strike at 4 m/s hurts");
     assert!(w.needs()[4] > 0.0);
+
+    // The same way with the hand held up: it touches nothing, and nothing hurts.
+    let mut w = World::new(23);
+    let block = w.put(Kind::Block, 2.6, 1.6);
+    run(&mut w, STAY, 2);
+    let (stood, at) = (w.pose(block).unwrap().0, w.mochi().pos);
+    w.message("{\"hand\": {\"pos\": [1.0, 0.12, 1.6], \"down\": false}}");
+    run(&mut w, STAY, 2);
+    w.message("{\"hand\": {\"pos\": [3.0, 0.12, 1.6], \"down\": false}}");
+    let s = run(&mut w, STAY, 8);
+    assert!(close(w.hand().unwrap().pos[0], 3.0, 0.02), "the hand went through to {:?}", w.hand().unwrap().pos);
+    assert_eq!(happened(&s, EventKind::Hit), 0, "a hand held up strikes nothing");
+    assert_eq!(sum_pay(&s).hit, 0.0);
+    assert_eq!(w.needs()[4], 0.0);
+    let (after, block_at) = (w.mochi().pos, w.pose(block).unwrap().0);
+    assert!(close(after[0], at[0], 0.005) && close(after[2], at[2], 0.005), "Mochi stays: {after:?}");
+    assert!(close(block_at[0], stood[0], 0.005) && close(block_at[2], stood[2], 0.005), "the block stays: {block_at:?}");
 }
 
 #[test]
@@ -1480,4 +1519,160 @@ fn the_c_abi_gives_the_same_senses() {
         world_drop(h);
         assert!(world_load(b"nonsense".as_ptr(), 8).is_null());
     }
+}
+
+#[test]
+fn the_hand_lifts_mochi_carries_it_and_sets_it_down() {
+    let mut w = World::new(31);
+    run(&mut w, STAY, 3);
+    let start = w.mochi().pos;
+    w.message("{\"lift\": {\"pos\": [2.0, 0.45, 1.6]}}");
+    let mut all = run(&mut w, AHEAD, 6);
+    assert_eq!(happened(&all, EventKind::Lifted), 1, "the lift is told once");
+    let m = w.mochi();
+    assert!(m.lifted && !m.on_ground, "it is in the hand");
+    assert!(close(m.pos[1], 0.45, 0.03), "its middle is held at 0.45 m: {}", m.pos[1]);
+    assert!(
+        close(m.pos[0], start[0], 0.02) && close(m.pos[2], start[2], 0.02),
+        "a lifted Mochi that answers ahead goes nowhere: {:?}",
+        m.pos
+    );
+    assert_eq!(all.last().unwrap().touch[8], 0.0, "touch reports no ground");
+
+    // Carried across the room: it follows the place the hand gives.
+    w.message("{\"lift\": {\"pos\": [3.2, 0.45, 0.8]}}");
+    all.extend(run(&mut w, STAY, 10));
+    let m = w.mochi();
+    assert!(close(m.pos[0], 3.2, 0.03) && close(m.pos[2], 0.8, 0.03), "carried to {:?}", m.pos);
+    assert_eq!(happened(&all, EventKind::Lifted), 1, "one lift, however far it is carried");
+
+    // Set down: it comes to the floor where it was held, and nothing hurts.
+    w.message("{\"lift\": null}");
+    all.extend(run(&mut w, STAY, 12));
+    let m = w.mochi();
+    assert!(!m.lifted && m.on_ground, "it stands on the floor again");
+    assert!(close(m.pos[1], 0.12, 0.01), "at the height of its radius: {}", m.pos[1]);
+    assert!(close(m.pos[0], 3.2, 0.03) && close(m.pos[2], 0.8, 0.03), "set down at {:?}", m.pos);
+    assert_eq!(happened(&all, EventKind::Hit), 0, "a carry and a set down are no hit");
+    assert_eq!(sum_pay(&all).hit, 0.0);
+    assert_eq!(w.needs()[4], 0.0, "no pain");
+
+    // On the floor it walks as before.
+    let before = w.mochi().pos;
+    run(&mut w, AHEAD, 5);
+    let after = w.mochi().pos;
+    let moved = ((after[0] - before[0]).powi(2) + (after[2] - before[2]).powi(2)).sqrt();
+    assert!(moved > 0.1, "it walks {moved} m in half a second");
+
+    // A Mochi that lies gets up as it is lifted.
+    let mut w = World::new(31);
+    run(&mut w, LIE, 3);
+    assert!(w.mochi().lying);
+    w.message("{\"lift\": {\"pos\": [2.0, 0.45, 1.6]}}");
+    let s = run(&mut w, LIE, 3);
+    assert!(!w.mochi().lying, "no one lies in the air");
+    assert_eq!(happened(&s, EventKind::Woke), 1);
+
+    // The hand that rides on a lifted Mochi does not stroke it.
+    let mut w = World::new(31);
+    w.message("{\"lift\": {\"pos\": [2.0, 0.45, 1.6]}}");
+    run(&mut w, STAY, 5);
+    let mut paid = 0.0;
+    for k in 0..20 {
+        let x = 2.0 + 0.04 * if (k / 3) % 2 == 0 { 1.0 } else { -1.0 };
+        w.message(&format!("{{\"hand\": {{\"pos\": [{x}, 0.66, 1.6], \"down\": true}}}}"));
+        paid += w.moment().pay.stroke;
+    }
+    assert_eq!(paid, 0.0, "a carry is no stroke");
+
+    // A hand that gives no place for two seconds sets Mochi down.
+    let mut w = World::new(31);
+    w.message("{\"lift\": {\"pos\": [2.0, 0.45, 1.6]}}");
+    run(&mut w, STAY, 15);
+    assert!(w.mochi().lifted, "held for 1.5 s on one word of the hand");
+    let s = run(&mut w, STAY, 15);
+    let m = w.mochi();
+    assert!(!m.lifted && m.on_ground, "set down after the hand went silent");
+    assert_eq!(happened(&s, EventKind::Hit), 0);
+}
+
+#[test]
+fn a_toy_is_tossed_and_a_poke_works_the_devices() {
+    // A tossed ball leaves at the speed given and comes down further on.
+    let mut w = World::new(32);
+    let ball = w.put(Kind::Ball, 1.0, 1.0);
+    run(&mut w, STAY, 3);
+    let from = w.pose(ball).unwrap().0;
+    let answer = w.message(&format!("{{\"toss\": {{\"id\": {ball}, \"vel\": [2.0, 1.5, 0.0]}}}}"));
+    assert!(answer.contains("ok"), "{answer}");
+    run(&mut w, STAY, 1);
+    let soon = w.pose(ball).unwrap().0;
+    assert!(close(soon[0] - from[0], 0.2, 0.04), "0.1 s at 2 m/s: {} m", soon[0] - from[0]);
+    assert!(soon[1] > from[1] + 0.05, "it rises: {} m", soon[1] - from[1]);
+    run(&mut w, STAY, 15);
+    let far = w.pose(ball).unwrap().0;
+    assert!(far[0] - from[0] > 0.8, "it lands and rolls on, {} m", far[0] - from[0]);
+
+    // A toss is no faster than TOSS_SPEED.
+    let mut w = World::new(32);
+    let ball = w.put(Kind::Ball, 0.5, 1.6);
+    run(&mut w, STAY, 3);
+    let from = w.pose(ball).unwrap().0;
+    w.message(&format!("{{\"toss\": {{\"id\": {ball}, \"vel\": [50.0, 0.0, 0.0]}}}}"));
+    run(&mut w, STAY, 1);
+    let gone = w.pose(ball).unwrap().0[0] - from[0];
+    assert!(gone <= TOSS_SPEED * 0.1 + 0.01 && gone > 0.3, "0.1 s at the most speed: {gone} m");
+    assert!(w.message("{\"toss\": {\"id\": 99999, \"vel\": [1.0, 0.0, 0.0]}}").contains("error"));
+
+    // The hand throws what the mouth can carry: a ramp stays where it stands.
+    let ramp = w.put(Kind::Ramp, 2.5, 1.0);
+    run(&mut w, STAY, 3);
+    let stood = w.pose(ramp).unwrap().0;
+    let answer = w.message(&format!("{{\"toss\": {{\"id\": {ramp}, \"vel\": [3.0, 1.0, 0.0]}}}}"));
+    assert!(answer.contains("error"), "{answer}");
+    run(&mut w, STAY, 3);
+    let stands = w.pose(ramp).unwrap().0;
+    assert!(close(stands[0], stood[0], 0.01) && close(stands[2], stood[2], 0.01), "a ramp is not thrown");
+
+    // A ball thrown at Mochi at the most speed is no hit.
+    let mut w = World::new(34);
+    w.place_mochi(2.0, 1.6, 0.0);
+    let ball = w.put(Kind::Ball, 1.2, 1.6);
+    run(&mut w, STAY, 3);
+    w.message(&format!("{{\"toss\": {{\"id\": {ball}, \"vel\": [5.0, 0.3, 0.0]}}}}"));
+    let s = run(&mut w, STAY, 8);
+    assert!(s.iter().any(|m| m.touch[..8].iter().any(|&x| x > 0.0)), "the ball reaches the body");
+    assert_eq!(happened(&s, EventKind::Hit), 0, "a thrown ball is no hit");
+    assert_eq!(w.needs()[4], 0.0, "no pain");
+
+    // A poke: the lever gives one piece and holds its cool-down, the bell rings, the lamp and
+    // the radio switch, the mouse runs. A ball takes no notice.
+    let mut w = World::new(33);
+    w.place_mochi(0.5, 0.5, 0.0);
+    let lever = w.put(Kind::Lever, 2.0, 2.0);
+    let bell = w.put(Kind::Bell, 3.0, 2.0);
+    let lamp = w.put(Kind::Lamp, 3.0, 1.0);
+    let radio = w.put(Kind::Radio, 1.0, 2.5);
+    let mouse = w.put(Kind::Mouse, 2.0, 0.8);
+    let ball = w.put(Kind::Ball, 1.5, 1.5);
+    run(&mut w, STAY, 5);
+    let poke = |w: &mut World, id: u32| w.message(&format!("{{\"poke\": {{\"id\": {id}}}}}"));
+    assert!(poke(&mut w, lever).contains("ok"));
+    assert!(poke(&mut w, lever).contains("ok"));
+    let s = run(&mut w, STAY, 2);
+    assert_eq!(happened(&s, EventKind::Pressed), 1, "one press inside the cool-down");
+    assert_eq!(count(&w, Kind::Food), 1, "one piece drops");
+    poke(&mut w, bell);
+    poke(&mut w, lamp);
+    poke(&mut w, radio);
+    poke(&mut w, mouse);
+    poke(&mut w, ball);
+    let s = run(&mut w, STAY, 2);
+    assert_eq!(happened(&s, EventKind::Rang), 1, "the bell rings");
+    assert_eq!(happened(&s, EventKind::Switched), 2, "the lamp and the radio switch");
+    assert_eq!(w.thing(lamp).unwrap().state, 1.0);
+    assert_eq!(w.thing(radio).unwrap().state, 1.0);
+    assert_eq!(happened(&s, EventKind::Ran), 1, "the mouse runs");
+    assert_eq!(w.thing(mouse).unwrap().state, 1.0);
+    assert!(poke(&mut w, 99999).contains("error"), "no thing has that id");
 }

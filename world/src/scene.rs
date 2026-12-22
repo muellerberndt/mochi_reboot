@@ -70,6 +70,8 @@ impl World {
         flag(&mut o, m.lying);
         o.push_str(",\"air\":");
         flag(&mut o, m.in_air);
+        o.push_str(",\"lifted\":");
+        flag(&mut o, m.lifted);
         o.push_str(",\"needs\":");
         list(&mut o, &self.needs());
         o.push_str(",\"speaking\":");

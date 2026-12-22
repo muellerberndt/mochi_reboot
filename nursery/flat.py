@@ -166,8 +166,10 @@ class Flat:
             self.since[2] = 0.0
             self._events.append({"e": "treat"})
         elif name == "stroke":
-            self._pay["stroke"] += float(SPEC["pay"]["stroke"])
-            self.need[3] = max(0.0, self.need[3] - 0.1)
+            # a stroke is paid by the loneliness it takes away, as a meal is by hunger
+            fall = min(self.need[3], -float(RATES["loneliness"]["stroke"]))
+            self.need[3] -= fall
+            self._pay["stroke"] += 4.0 * fall
             self.since[3] = 0.0
             self._stroke = True
             self._events.append({"e": "stroke"})

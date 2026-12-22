@@ -194,7 +194,7 @@ export function create(emit) {
     for (const event of events) {
       if (event.e === 'ate') pay.meal += 1;
       if (event.e === 'treat') pay.treat += 2;
-      if (event.e === 'stroke') pay.stroke += 0.3;
+      if (event.e === 'stroke') pay.stroke += 0.6;
       if (event.e === 'hit') pay.hit -= 1.2;
     }
     if (u >= 12 && u < 15.5) pay.sleep = 0.04;
@@ -252,7 +252,7 @@ export function create(emit) {
         shownTreat = { thing: entry, left: 1 };
         queued.push({ e: 'treat', id: entry.id, v: 2 });
         return Promise.resolve({ id: entry.id });
-      } else if (name === 'stroke') queued.push({ e: 'stroke', id: 1, v: 0.3 });
+      } else if (name === 'stroke') queued.push({ e: 'stroke', id: 1, v: 0.6 });
       else if (name === 'heard') queued.push({ e: 'heard', id: 0, v: 0 });
       return Promise.resolve({ ok: true });
     },

@@ -2,7 +2,9 @@
 //!
 //! A line is an object with one message name as its key and the message as its value:
 //! `{"hand": {"pos": [1.0, 0.3, 1.2], "down": false}}`, `{"treat": {}}`,
-//! `{"add": {"kind": "ball", "pos": [1.0, 0.0, 2.0]}}`. The form
+//! `{"add": {"kind": "ball", "pos": [1.0, 0.0, 2.0]}}`, `{"poke": {"id": 7}}`,
+//! `{"toss": {"id": 7, "vel": [1.0, 0.5, 0.0]}}`, `{"lift": {"pos": [2.0, 0.4, 1.6]}}` and
+//! `{"lift": null}` to set Mochi down. The form
 //! `{"type": "add", "kind": "ball", "pos": [...]}` is read as well.
 
 use crate::kinds::{food_index, Kind};
@@ -104,6 +106,41 @@ impl World {
                     return error("move needs id and pos");
                 };
                 if self.move_thing(id, pos) {
+                    ok
+                } else {
+                    error("no thing has this id")
+                }
+            }
+            "lift" => {
+                if p.is_null() || p.get("pos").map(|x| x.is_null()).unwrap_or(true) {
+                    self.lift_mochi(None);
+                    return ok;
+                }
+                let Some(pos) = p.get("pos").and_then(place) else {
+                    return error("lift needs pos [x, y, z], or null to set Mochi down");
+                };
+                let pos = if pos[1] < 0.0 { [pos[0], 0.4, pos[2]] } else { pos };
+                self.lift_mochi(Some(pos));
+                ok
+            }
+            "toss" => {
+                let (Some(id), Some(vel)) = (id_of(p), p.get("vel").and_then(floats)) else {
+                    return error("toss needs id and vel [x, y, z]");
+                };
+                if vel.len() != 3 {
+                    return error("toss needs vel [x, y, z]");
+                }
+                if self.toss(id, [vel[0], vel[1], vel[2]]) {
+                    ok
+                } else {
+                    error("no thing with this id is light enough and free to be tossed")
+                }
+            }
+            "poke" => {
+                let Some(id) = id_of(p) else {
+                    return error("poke needs id");
+                };
+                if self.poke(id) {
                     ok
                 } else {
                     error("no thing has this id")

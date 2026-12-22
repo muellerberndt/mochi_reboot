@@ -102,7 +102,7 @@ MODES = ("free", "alone")
 
 PAY = ("meal", "treat", "stroke", "sleep", "hit")
 EVENTS = ("ate", "took", "dropped", "hopped", "landed", "hit", "rang", "pressed", "treat",
-          "stroke", "slept", "woke", "said", "heard", "sound", "switched", "ran")
+          "stroke", "slept", "woke", "said", "heard", "sound", "switched", "ran", "lifted")
 FIELDS: dict[str, slice] = {}
 for _name, _width in (("rays", SENSES["rays"]), ("touch", SENSES["touch"]),
                       ("body", SENSES["body"]), ("needs", SENSES["needs"]),
@@ -127,7 +127,7 @@ UNDER_ONE = float(np.exp(0.5))                  # under one second the first fie
                                                 # this many times the second
 
 USUAL = 0.02                                    # the share of a moment's surprise the mean takes
-BESIDE = ("mood", "trust", "fright", "recall")  # readings of the mind passed on as it gives them
+BESIDE = ("mood", "trust", "fright", "recall", "shown")  # readings of the mind passed on as it gives them
 APART = 20.0                                    # the fewest seconds between two writes of the
                                                 # brain at saves of the page
 

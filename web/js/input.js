@@ -2,13 +2,18 @@
 //
 //   the hand     the pointer is the hand at all times. Moving over the room sends `hand`: held up
 //                while it only looks, set down on what is under it while the button is pressed.
-//                Pressing on a toy and dragging sends `move`; moving slowly over Mochi sends `stroke`;
-//                letting a toy go over the toy box sends `remove`
+//                Moving slowly over Mochi sends `stroke`
+//   a tap        a press let go in one place: on a thing it sends `poke` (a lever gives its food, a
+//                bell rings, a lamp and a radio switch, a wind-up mouse runs), on Mochi `stroke`
+//   a carry      a press that moves, or one that is held: a toy follows the pointer (`move`), and
+//                Mochi is taken off the floor and carried (`lift`). A toy let go while it moves
+//                fast is thrown (`toss`), a toy let go over the toy box goes back in (`remove`),
+//                and Mochi let go is set down (`lift` with no place)
 //   placing      a toy from the toy box follows the pointer and `add` is sent where it is let go
 //   light tool   with ?dev=1: the pointer on the floor sends `light`, and {at: null} when it leaves
 //
-// This file turns input into messages and nothing more: what a hand, a stroke or a moved toy does is
-// the room's business.
+// This file turns input into messages and nothing more: what a hand, a stroke, a poke, a carried
+// Mochi or a thrown toy does is the room's business.
 
 import * as THREE from '../vendor/three/three.module.js';
 import { BODY, HAND, ROOM } from './contract.js';
@@ -18,6 +23,15 @@ import { buildThing, sizeScale } from './things.js';
 const REACH = 0.7;                  // how far outside the floor the pointer counts as in the room
 const STROKE_EVERY = 0.4;           // seconds between two stroke messages
 const STROKE_SPEED = [0.03, 0.9];   // metres a second over Mochi: slower is resting, faster is a swipe
+const TAP_SLOP = 6;                 // page pixels a pressed pointer moves and is a tap all the same
+const TAP_TIME = 0.35;              // seconds a press lasts and is a tap all the same: longer, the hand grips
+const CARRY = 0.46;                 // metres above the floor Mochi's middle is carried at: clear of every toy
+const LIFT_EVERY = 0.25;            // seconds between two `lift` messages of a hand that rests: the room sets
+                                    // down a Mochi whose hand says nothing for two seconds
+const TOSS_FROM = 1.2;              // metres a second a toy moves at, let go, to be thrown
+const TOSS_UP = [0.45, 2.2];        // the share of that speed it leaves upward with, and the most, in m/s
+const TOSS_OVER = [120, 60];        // milliseconds: the pointer's way is read over the first, and a pointer that
+                                    // rested for the second before it let go throws nothing
 const MOVABLE = kind => kind && kind !== 'hand' && kind !== 'light';
 const round = v => Math.round(v * 1000) / 1000;
 
@@ -27,7 +41,8 @@ export class Input {
     Object.assign(this, { canvas, room, view, sim, box, drawer, onChange });
     this.tool = 'hand';
     this.pointer = null;              // {x, y, down, type, moved}
-    this.drag = null;                 // {id, height, dx, dz, lift}
+    this.press = null;                // {x, y, at, id, point} or {x, y, at, mochi}: down, and a tap so far
+    this.drag = null;                 // a toy {id, height, dx, dz, rest, top, lifted, trail} or {mochi, pos}
     this.placing = null;              // {kind, look, scale, preview, armed}
     this.handSent = null; this.lightSent = null;
     this.strokeIn = 0; this.handBefore = null; this.handSpeed = 0;
@@ -38,8 +53,12 @@ export class Input {
     canvas.addEventListener('pointerdown', e => this.down(e));
     canvas.addEventListener('pointerup', e => this.up(e));
     canvas.addEventListener('pointercancel', e => this.leave(e));
-    canvas.addEventListener('pointerleave', e => { if (!this.drag) this.leave(e); });
+    canvas.addEventListener('pointerleave', e => { if (!this.drag && !this.press) this.leave(e); });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
+    window.addEventListener('blur', () => this.leave());
+    // the hand that holds Mochi says so by the clock, whether frames are drawn or not
+    setInterval(() => { const drag = this.drag; if (drag && drag.mochi && drag.pos) this.sim.send({ lift: { pos: drag.pos } }); }, LIFT_EVERY * 1000);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.leave(); });
     window.addEventListener('pointermove', e => {
       if (e.pointerType === 'mouse') room.lean((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
     }, { passive: true });
@@ -48,6 +67,7 @@ export class Input {
   setTool(tool) {
     if (tool === this.tool) return;
     this.tool = tool;
+    this.press = null;
     this.endDrag(false);
     if (tool !== 'hand') this.sendHand(null);
     if (tool !== 'light') this.sendLight(null);
@@ -58,6 +78,15 @@ export class Input {
   // ---- pointer ----
   move(e) {
     this.pointer = { x: e.clientX, y: e.clientY, down: (e.buttons & 1) === 1 || (e.pointerType !== 'mouse' && e.pressure > 0), type: e.pointerType, moved: true };
+    if (this.press && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) > TAP_SLOP) this.grip();
+    const drag = this.drag;
+    if (drag && drag.mochi) drag.pos = this.carryPlace(e.clientX, e.clientY) || drag.pos;
+    if (drag && drag.trail) {         // where the pointer was of late, for a throw
+      const now = performance.now(), trail = drag.trail;
+      drag.lifted = true;
+      trail.push([now, e.clientX, e.clientY]);
+      while (trail.length > 2 && now - trail[0][0] > TOSS_OVER[0]) trail.shift();
+    }
   }
 
   down(e) {
@@ -67,26 +96,48 @@ export class Input {
     if (this.placing) { this.place(e.clientX, e.clientY); return; }
     if (this.tool !== 'hand') return;
     const hit = this.view.pick(e.clientX, e.clientY);
-    if (hit.thing != null && MOVABLE(hit.kind)) {
-      const record = this.view.thing(hit.thing);
-      const centre = record.root.position, height = hit.point ? hit.point[1] : centre.y;
-      const on = this.room.onPlane(e.clientX, e.clientY, height) || centre;
-      // `rest`: where the toy's middle is when it stands on the floor; `top`: how high it reaches there
-      this.drag = { id: hit.thing, height, dx: centre.x - on.x, dz: centre.z - on.z, rest: record.extent[1] / 2, top: record.extent[1], lifted: false };
-      try { this.canvas.setPointerCapture(e.pointerId); } catch { /* a pointer that is gone */ }
-      this.canvas.classList.add('grabbing');
-      this.box.classList.add('taking');
-    }
+    const at = performance.now();
+    if (hit.mochi) this.press = { x: e.clientX, y: e.clientY, at, mochi: true };
+    else if (hit.thing != null && MOVABLE(hit.kind)) this.press = { x: e.clientX, y: e.clientY, at, id: hit.thing, point: hit.point };
+    if (this.press) { try { this.canvas.setPointerCapture(e.pointerId); } catch { /* a pointer that is gone */ } }
   }
 
   up(e) {
     this.pointer = { x: e.clientX, y: e.clientY, down: false, type: e.pointerType, moved: true };
-    if (this.drag) this.endDrag(this.overBox(e.clientX, e.clientY), e.clientX, e.clientY);
+    const press = this.press;
+    this.press = null;
+    if (press) this.tap(press);
+    else if (this.drag) this.endDrag(this.overBox(e.clientX, e.clientY), e.clientX, e.clientY);
     if (e.pointerType !== 'mouse') this.leave(e);
+  }
+
+  /** A press let go in one place: the hand's finger on a thing, a pat on Mochi. */
+  tap(press) {
+    if (press.mochi) { this.strokeIn = STROKE_EVERY; this.sim.send({ stroke: {} }); }
+    else this.sim.send({ poke: { id: press.id } });
+  }
+
+  /** A press that moved or was held: the hand grips what it pressed on. */
+  grip() {
+    const press = this.press;
+    this.press = null;
+    if (!press) return;
+    if (press.mochi) this.drag = { mochi: true, pos: null };
+    else {
+      const record = this.view.thing(press.id);
+      if (!record) return;
+      const centre = record.root.position, height = press.point ? press.point[1] : centre.y;
+      const on = this.room.onPlane(press.x, press.y, height) || centre;
+      // `rest`: where the toy's middle is when it stands on the floor; `top`: how high it reaches there
+      this.drag = { id: press.id, height, dx: centre.x - on.x, dz: centre.z - on.z, rest: record.extent[1] / 2, top: record.extent[1], lifted: false, trail: [] };
+      this.box.classList.add('taking');
+    }
+    this.canvas.classList.add('grabbing');
   }
 
   leave() {
     this.pointer = null;
+    this.press = null;
     this.endDrag(false);
     this.sendHand(null);
     this.sendLight(null);
@@ -106,11 +157,36 @@ export class Input {
     this.drag = null;
     this.canvas.classList.remove('grabbing');
     this.box.classList.remove('taking', 'over');
+    if (drag.mochi) { this.sim.send({ lift: { pos: null } }); return; }                                        // set Mochi down
     if (remove) { this.sim.send({ remove: { id: drag.id } }); this.onToyRemoved && this.onToyRemoved(drag.id); return; }
     if (drag.lifted && x != null) {
       const at = this.dragPlace(drag, x, y);
       if (at) this.sim.send({ move: { id: drag.id, pos: [round(at[0]), round(drag.rest), round(at[1])] } });   // set it down
+      const vel = this.fling(drag), speed = Math.hypot(vel[0], vel[1]);
+      if (speed >= TOSS_FROM) {                                                                                // let go while it moves fast: thrown
+        const up = Math.min(TOSS_UP[1], TOSS_UP[0] * speed);
+        this.sim.send({ toss: { id: drag.id, vel: [round(vel[0]), round(up), round(vel[1])] } });
+      }
     }
+  }
+
+  /** How fast a carried toy moves over the floor as it is let go, [x, z] in metres a second, from the pointer's own way. */
+  fling(drag) {
+    const trail = drag.trail, now = performance.now();
+    if (trail.length < 2 || now - trail[trail.length - 1][0] > TOSS_OVER[1]) return [0, 0];
+    const first = trail.find(sample => now - sample[0] <= TOSS_OVER[0]) || trail[0], last = trail[trail.length - 1];
+    const seconds = (last[0] - first[0]) / 1000;
+    const from = this.room.onPlane(first[1], first[2], drag.height), to = this.room.onPlane(last[1], last[2], drag.height);
+    if (!from || !to || seconds < 0.012) return [0, 0];
+    return [(to.x - from.x) / seconds, (to.z - from.z) / seconds];
+  }
+
+  /** Where Mochi's middle is carried for a point of the page, or null off the room's plane. */
+  carryPlace(x, y) {
+    const on = this.room.onPlane(x, y, CARRY);
+    if (!on) return null;
+    const [px, pz] = clampToRoom(on.x, on.z, BODY.radius);
+    return [round(px), CARRY, round(pz)];
   }
 
   dragPlace(drag, x, y) {
@@ -125,19 +201,31 @@ export class Input {
     this.strokeIn = Math.max(0, this.strokeIn - dt);
     this.canvas.classList.toggle('tool-hand', this.active && this.tool === 'hand' && !this.placing && !!this.view.hand.visible);
     this.canvas.classList.toggle('tool-light', this.active && this.tool === 'light' && !this.placing);
-    if (!p || !this.active) { this.view.localHand = null; return; }
+    if (!p || !this.active) { this.press = null; this.endDrag(false); this.view.localHand = null; return; }
 
     if (this.placing) { if (p.moved) this.preview(p.x, p.y); p.moved = false; this.view.localHand = null; return; }
 
+    if (this.press && performance.now() - this.press.at > TAP_TIME * 1000) this.grip();      // held: the hand grips
+
+    if (this.drag && this.drag.mochi) {
+      // Mochi in the hand: its middle is carried under the pointer at CARRY, and the hand rides on it
+      const drag = this.drag, at = p.moved || !drag.pos ? this.carryPlace(p.x, p.y) : null;
+      if (at) {
+        drag.pos = at;
+        this.sim.send({ lift: { pos: at } });
+        this.setHand([at[0], CARRY + BODY.radius + HAND.radius + 0.03, at[2]], true);
+      }
+      p.moved = false;
+      return;
+    }
+
     if (this.drag) {
+      const drag = this.drag;
       this.box.classList.toggle('over', this.overBox(p.x, p.y));
-      if (p.moved) {
-        const at = this.dragPlace(this.drag, p.x, p.y);
-        if (at) {
-          this.drag.lifted = true;
-          this.sim.send({ move: { id: this.drag.id, pos: [round(at[0]), round(this.drag.rest), round(at[1])] } });
-          this.setHand([at[0], this.drag.top + HAND.radius + 0.04, at[1]], true);      // the hand rides above the toy it moves
-        }
+      const at = p.moved ? this.dragPlace(drag, p.x, p.y) : null;
+      if (at) {
+        this.sim.send({ move: { id: drag.id, pos: [round(at[0]), round(drag.rest), round(at[1])] } });
+        this.setHand([at[0], drag.top + HAND.radius + 0.04, at[1]], true);             // the hand rides above the toy it moves
       }
       p.moved = false;
       return;
@@ -153,16 +241,18 @@ export class Input {
       return;
     }
 
-    // the hand: where the pointer's ray lands, on a thing, on Mochi or on the floor
+    // the hand: where the pointer's ray lands, on a thing, on Mochi or on the floor. Held up it touches
+    // nothing in the room; pressed down on the floor it is solid and pushes what it meets
     // A hand's place is the middle of its ball. A pressed hand lies on what is under it; a hand that
     // only looks is held up at HAND.hover, which over Mochi is the height of a stroke.
     const hit = this.view.pick(p.x, p.y);
     let pos = null;
     if (hit.mochi) {
       const body = this.view.now && this.view.now.mochi, top = (body ? body.pos[1] : BODY.radius) + BODY.radius;
-      pos = [hit.point[0], top + HAND.radius, hit.point[2]];                        // on top of the body's ball
+      pos = [hit.point[0], top + HAND.radius + (p.down ? 0.02 : 0), hit.point[2]];  // on top of the body's ball
     }
-    else if (hit.thing != null) pos = [hit.point[0], p.down ? hit.point[1] + HAND.radius : Math.max(HAND.hover, hit.point[1] + HAND.radius + 0.03), hit.point[2]];
+    // on a thing the pressed hand stays a finger's breadth off it: what its touch does is the tap's `poke`
+    else if (hit.thing != null) pos = [hit.point[0], p.down ? hit.point[1] + HAND.radius + 0.02 : Math.max(HAND.hover, hit.point[1] + HAND.radius + 0.03), hit.point[2]];
     else if (hit.floor && hit.floor[0] >= -REACH && hit.floor[0] <= ROOM.w + REACH && hit.floor[1] >= -REACH && hit.floor[1] <= ROOM.d + REACH) {
       const [x, z] = clampToRoom(hit.floor[0], hit.floor[1], HAND.radius);
       pos = [x, p.down ? HAND.radius : HAND.hover, z];
@@ -211,6 +301,8 @@ export class Input {
     preview.visible = false;
     this.room.scene.add(preview);
     this.placing = { ...toy, preview };
+    this.press = null;
+    this.endDrag(false);
     this.sendHand(null);
     this.onChange && this.onChange();
   }

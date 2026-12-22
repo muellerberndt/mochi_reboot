@@ -45,6 +45,9 @@ export class View {
     this.dot = buildLightDot();
     this.dot.visible = false;
     room.scene.add(this.dot);
+    // the thing the hand shows while Mochi attends to it (the mind's `shown`): a soft ring of light under it
+    this.shown = { kind: null, at: 0, level: 0, glow: buildFloorGlow(0.34, 'rgba(255,246,222,') };
+    room.scene.add(this.shown.glow);
     this.tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), qa: new THREE.Quaternion(), qb: new THREE.Quaternion() };
   }
 
@@ -63,6 +66,7 @@ export class View {
     for (const id of [...this.things.keys()]) this.dropThing(id);
     if (this.mochi) this.mochi.visible = false;
     this.hand.visible = false; this.dot.visible = false; this.pose = null;
+    this.shown.kind = null; this.shown.level = 0; this.shown.glow.visible = false;
   }
 
   pushScene(scene) {
@@ -88,6 +92,7 @@ export class View {
     if (!mind) return;
     if (Number.isFinite(mind.mood)) this.heart.mood = mind.mood;
     if (Number.isFinite(mind.trust)) this.heart.trust = mind.trust;
+    if (mind.shown != null) { this.shown.kind = kindName(mind.shown); this.shown.at = performance.now() / 1000; }
     if (!this.mochi) return;
     if (mind.fright) kickMochi(this.mochi, 'fright');
     const recall = mind.recall;
@@ -133,6 +138,7 @@ export class View {
     this.drawMochi(a, b, k, dt);
     this.drawHand(a, b, k, dt);
     this.drawLight(b);
+    this.drawShown(dt);
     this.lightLamps();
 
     while (this.pending.length && this.pending[0].t <= this.playT + 1e-6) this.fire(this.pending.shift().event);
@@ -264,6 +270,33 @@ export class View {
     this.dot.visible = true;
     this.dot.position.set(at[0], 0, at[1]);
     this.dot.userData.tick(this.calm ? 0 : this.clock);
+  }
+
+  /**
+   * The cue of a showing: while the mind reports a shown kind, the thing of this kind nearest the
+   * hand stands in a soft light. A name said in these moments is a name for it.
+   */
+  drawShown(dt) {
+    const shown = this.shown, glow = shown.glow;
+    const held = shown.kind != null && performance.now() / 1000 - shown.at < 0.35;
+    let best = null;
+    if (held && this.hand.visible) {
+      const hand = this.handHolder.position;
+      let least = Infinity;
+      for (const record of this.things.values()) {
+        if (record.kind !== shown.kind) continue;
+        const far = Math.hypot(record.root.position.x - hand.x, record.root.position.z - hand.z);
+        if (far < least) { least = far; best = record; }
+      }
+    }
+    shown.level = clamp(shown.level + (best ? dt * 6 : -dt * 3), 0, 1);
+    if (best) {
+      const wide = Math.max(best.extent[0], best.extent[2]) + 0.16;
+      glow.position.set(best.root.position.x, 0.007, best.root.position.z);
+      glow.scale.setScalar(wide / 0.34);
+    }
+    glow.visible = shown.level > 0.01;
+    glow.material.opacity = shown.level * (this.calm ? 0.8 : 0.72 + 0.14 * Math.sin(this.clock * 5));
   }
 
   /** Lit lamps and the light dot borrow the room's three small lights. */

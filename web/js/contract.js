@@ -29,10 +29,11 @@ export const NEEDS = ['hunger', 'tiredness', 'boredom', 'loneliness', 'pain'];
 export const NEED_NAMES = ['Hunger', 'Tiredness', 'Boredom', 'Loneliness', 'Pain'];
 export const PAYS = ['meal', 'treat', 'stroke', 'sleep', 'curiosity', 'hit'];
 export const PAY_NAMES = { meal: 'Meal', treat: 'Treat', stroke: 'Stroke', sleep: 'Sleep', curiosity: 'Curiosity', hit: 'Hit' };
-// the contract's fourteen events, then three the room adds: a radio plays a pattern (v is its number),
-// a lamp or a radio changed state (v is 1 for on), a wind-up mouse started to run
+// the events in the room's order: a radio plays a pattern (`sound`, v is its number), a lamp or a radio
+// changed state (`switched`, v is 1 for on), a wind-up mouse started to run (`ran`), the hand took
+// Mochi off the floor (`lifted`, v is the height of its middle)
 export const EVENTS = ['ate', 'took', 'dropped', 'hopped', 'landed', 'hit', 'rang', 'pressed', 'treat', 'stroke',
-  'slept', 'woke', 'said', 'heard', 'sound', 'switched', 'ran'];
+  'slept', 'woke', 'said', 'heard', 'sound', 'switched', 'ran', 'lifted'];
 export const EAR_CODE = 208;                                 // 16 frames of 13 values
 
 // ---------------------------------------------------------------------------------------------------

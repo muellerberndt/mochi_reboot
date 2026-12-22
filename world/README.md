@@ -149,7 +149,8 @@ twice.
 
 `world_events` writes 3 floats per event: the index into the event names, the id of the thing
 (0 for none), a value. The names: `ate`, `took`, `dropped`, `hopped`, `landed`, `hit`, `rang`,
-`pressed`, `treat`, `stroke`, `slept`, `woke`, `said`, `heard`, `sound`, `switched`, `ran`.
+`pressed`, `treat`, `stroke`, `slept`, `woke`, `said`, `heard`, `sound`, `switched`, `ran`,
+`lifted`.
 
 ## What counts as in view
 
@@ -178,8 +179,8 @@ saturation, lightness.
 | mouse | cuboid | 0.06, 0.05, 0.10 | 0.12 | 0, 0.05, 0.55 | A wind-up toy: bumped, it runs a wobbly path at 0.6 m/s for 2.5 to 4 s (`ran`) |
 | lamp | cylinder | 0.12, 0.30, 0.12 | 1.5 | 50, 0.5, 0.3 | A bump switches it; lit, its lightness is 0.95 (`switched`) |
 | lever | cuboid | 0.16, 0.05, 0.12 | 2.0 | 310, 0.7, 0.5 | A push drops one piece of food beside it, then 5 s of cool-down (`pressed`) |
-| radio | cuboid | 0.20, 0.12, 0.08 | 0.8 | 185, 0.6, 0.4 | The player switches it; on, it gives a `sound` event every 2 s with a pattern id from 0 to 7 |
-| hand | ball | 0.12 across | kinematic | 25, 0.5, 0.7 | The player's hand: pushes things, strokes, holds a treat |
+| radio | cuboid | 0.20, 0.12, 0.08 | 0.8 | 185, 0.6, 0.4 | A poke or `switch` switches it; on, it gives a `sound` event every 2 s with a pattern id from 0 to 7 |
+| hand | ball | 0.12 across | kinematic | 25, 0.5, 0.7 | The player's hand: shows, strokes, holds a treat; pressed down it pushes things |
 | light | disc on the floor | 0.08 across | no body | 60, 1, 0.9 | The light dot |
 | treat | ball | 0.05 across | 0.02 | 340, 0.9, 0.65 | Pays 2.0 when it is given by the button or taken with the mouth |
 | other | cuboid by default | 0.20, 0.20, 0.20 | 300 kg/m^3 | 0, 0, 0.5 | A thing the player defines by `scale` and `look` |
@@ -205,6 +206,9 @@ halved, hollowness (the open empty share of the bounding box), corners over 8.
 | `light` | `at [x, z]` or `at: null` | `{"ok": true}` |
 | `add` | `kind` (name or index), `pos [x, y, z]` or `[x, z]`, optional `scale`, `look`, `color [hue, saturation, lightness]`, `variety`, `taste`, `mass`, `yaw`, `on` | `{"id": n}` |
 | `move` | `id`, `pos` | `{"ok": true}` |
+| `lift` | `pos [x, y, z]`: the hand carries Mochi's middle there; `null` sets Mochi down | `{"ok": true}` |
+| `toss` | `id`, `vel [x, y, z]` in m/s: a thing leaves the hand | `{"ok": true}` |
+| `poke` | `id`: a touch of the hand's finger on a thing | `{"ok": true}` |
 | `remove` | `id` | `{"ok": true}` |
 | `heard` | `code`: a voice was heard; the room resets the timer and lowers loneliness | `{"ok": true}` |
 | `switch` | `id`, optional `on`: a lamp or a radio | `{"ok": true}` |
@@ -227,7 +231,26 @@ A message the room cannot read gives `{"error": "..."}`.
   and pays -2 times the pain added. A hop on level ground lands at about 2.4 m/s and driving off
   the 0.26 m box at about 2.3 m/s; a hop off the box lands at about 3.2 m/s.
 - **Stroke.** The hand moving slowly (0.03 to 1.5 m/s) on top of Mochi for 0.3 s is a stroke. A
-  stroke pays 0.3, at most once a second, and lowers loneliness by 0.15.
+  stroke counts at most once a second. It lowers loneliness by 0.15 and pays 4 times that fall:
+  0.6 at a loneliness of 0.15 or more, and nothing where Mochi is not lonely. The event's value
+  is the pay.
+- **The hand.** The hand closes on the place it is given at 4 m/s at most. Held up (`down`
+  false) it touches nothing: it passes through toys and through Mochi, and it shows, strokes
+  and keeps company all the same. Pressed down it is a solid ball that pushes toys, and a fast
+  strike of it on Mochi is a hit.
+- **Carried.** `lift` takes Mochi off the floor. Its middle follows the place the hand gives at
+  3 m/s at most, inside the room. In the hand it neither walks nor hops nor lies, it turns as it
+  answers, and the hand on it is no stroke. The first `lift` gives the event `lifted` with the
+  height as its value, and `woke` before it where Mochi lay. `lift` with `null` sets it down:
+  it sinks at 0.8 m/s onto what is under it, which is no hit, and walks again from there. A hand
+  that gives no place for 2 s sets it down as well. The scene's `mochi.lifted` holds from the
+  first `lift` until its feet are down. A save holds no lift: a Mochi saved in the hand falls
+  from where it was held.
+- **Thrown.** `toss` gives a thing a velocity, 5 m/s at most. The hand throws what the mouth can
+  carry: a thing heavier than 0.35 kg, a thing in the mouth and a treat in the hand stay where
+  they are, and the answer is an error. A thrown thing that strikes the body is no hit.
+- **Poked.** `poke` is a touch of the hand's finger: a lever drops its piece of food, a bell
+  rings, a lamp and a radio switch, a wind-up mouse starts. Other things take no notice.
 - **Needs.** Hunger, tiredness, boredom and loneliness rise on the needs' clock (`set_day`). Pain
   decays in physics time. Curiosity lowers boredom by a quarter of its amount. A voice lowers
   loneliness by 0.10, and the hand within 0.5 m lowers it by 0.02 per second.
@@ -262,9 +285,9 @@ room of 15 things with the scripted player and answers that change at random eve
 | Physics steps, no senses | 129,000 | 2,150 times |
 | Moments (six steps, then the senses with `seen` and `lit`) | 5,200 | 520 times |
 
-The WebAssembly module is 2,469,539 bytes (913,602 bytes after `gzip -9`). It has no imports.
+The WebAssembly module is 2,486,005 bytes (918,629 bytes after `gzip -9`). It has no imports.
 
 `cargo run --release --example smoke` and `node check/wasm_smoke.mjs` run the same 600 moments of
 a furnished room with the scripted player. The native build (aarch64) and the WebAssembly build
 (node 25) print the same hash of the scene text and the same hash of the exact state:
-`scene 2b339eaea93c978c`, `state 98623e93f4052b99`.
+`scene c99b6b621b6e493b`, `state 98623e93f4052b99`.

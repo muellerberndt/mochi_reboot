@@ -291,7 +291,8 @@
     },
     "loneliness": {
       "rise_per_hour": 1.0,
-      "note": "falls with a stroke, a voice, the hand near"
+      "stroke": -0.15,
+      "note": "falls by `stroke` at a stroke, and that fall is paid; falls unpaid with a voice and with the hand near"
     },
     "pain": {
       "decay_per_minute": 4.0,
@@ -302,22 +303,22 @@
     "about": "What one moment pays. An ordinary good outcome pays about 1; the brain's own cap is 10.",
     "meal": "4 times the fall of hunger at a bite (a bite at hunger 0.25 or more pays 1)",
     "treat": 2.0,
-    "stroke": 0.3,
+    "stroke": "4 times the fall of loneliness at a stroke (a stroke at a loneliness of 0.15 or more pays 0.6)",
     "sleep": "4 times the fall of tiredness while lying",
     "curiosity": "4 times the fall of boredom at a moment. Boredom falls by `relief` times the map's surprise about the things it holds (mind.curiosity), as far as there is boredom.",
     "hit": "-2 times the pain a hit adds",
     "fright": "-0.3 at a fright: the hand moving fast near the body (mind.heart.fright). Made by the mind from what the eyes report.",
-    "note": "No pay falls with a need alone. A need is a sense, and its fall is paid: a meal by hunger, sleep by tiredness, what is new by boredom. What a need has no room for pays nothing, so no pay can be had without end."
+    "note": "No pay falls with a need alone. A need is a sense, and its fall is paid: a meal by hunger, sleep by tiredness, what is new by boredom, a stroke by loneliness. What a need has no room for pays nothing, so none of these can be had without end. The treat is the player's own word and pays in full at every press."
   },
   "scene": {
     "about": "What the room gives the page at every frame, as JSON.",
     "fields": {
       "t": "seconds of this life",
-      "mochi": "pos [x, y, z], quat [x, y, z, w], head (radians to the left), mouth (0 empty, 1 holding, 2 biting), lying, air, needs [5], speaking",
+      "mochi": "pos [x, y, z], quat [x, y, z, w], head (radians to the left), mouth (0 empty, 1 holding, 2 biting), lying, air, lifted (the hand holds it off the floor), needs [5], speaking",
       "things": "list of {id, kind, pos, quat, scale [x, y, z], look [8], held, state}",
       "hand": "{pos, down, treat} or null",
       "light": "[x, z] or null",
-      "events": "list of {e, id, v} since the last frame: ate, took, dropped, hopped, landed, hit, rang, pressed, treat, stroke, slept, woke, said, heard"
+      "events": "list of {e, id, v} since the last frame: ate, took, dropped, hopped, landed, hit, rang, pressed, treat, stroke, slept, woke, said, heard, lifted (the hand took Mochi off the floor)"
     }
   },
   "mind_view": {
@@ -419,7 +420,8 @@
         "range": 0.7,
         "every": 10,
         "pay": -0.3,
-        "about": "A fright: the hand in view at two moments the mind was given one after the other, nearing the body faster than `speed` metres a second, its later place within `range` metres of the body. The nearing is the hand's way between the two places measured along the line from its earlier place to the body, over the time the room ran between them. A hand that leaves, or that moves beside the body, is no fright at any speed, and a mind that was given no moment in between reads the same hand no faster. At most one in `every` moments. It pays `pay`."
+        "lift_trust": 0.5,
+        "about": "A fright: the hand in view at two moments the mind was given one after the other, nearing the body faster than `speed` metres a second, its later place within `range` metres of the body. The nearing is the hand's way between the two places measured along the line from its earlier place to the body, over the time the room ran between them. A hand that leaves, or that moves beside the body, is no fright at any speed, and a mind that was given no moment in between reads the same hand no faster. At most one in `every` moments. It pays `pay`. The hand taking Mochi off the floor (the event `lifted`) is a fright at a trust under `lift_trust`, at any time since the last one; at that trust or more it is none."
       },
       "about": "Mood and trust are born rules with these constants. What moves them is lived. The brain takes both as the sense `heart`."
     },
@@ -437,10 +439,11 @@
       "name_rate": 0.3,
       "name_show": 0.6,
       "show_range": 0.35,
+      "name_before": 12,
       "want": 80,
       "arrive": 0.3,
       "familiar": 3.0,
-      "about": "A memory of what was paid with a heard word, kept by the traces of the repertoire. A word opens a window. A treat within `pay_window` moments of the word binds the trick of the window to the word, as a tape of `bins` stretches of `bin` moments. A treat marks acts: a hop, a take and a let go that took place (the room's events `hopped`, `took`, `dropped` mark the moment of the answer before them), an utterance of its own that began, and the answer to lie down. Where the window holds marked acts the trick is those acts on a resting body (drive stay, turn none), from the first marked moment to the last, and its last `bins` stretches where it is longer. Where it holds none the trick is the drive and the turn over the last `bins` stretches before the treat, the other slots at rest. By stretch and slot the tape takes the answer given (a hop, a spoken answer, a take or a let go count for their stretch where given at one moment of it; the other slots give their most frequent answer). The window begins at the word. Where the word showed no tape as it was heard and no marked act followed it, the window begins `before` moments ahead of the word, since a word said for an act reaches the mind after the act. The first paid window is taken as it was; a later one moves the tape toward it by `rate`, and a stretch of the tape past the end of the later trick moves toward nothing by `rate`. The binding's hold moves toward 1 by `gain` of the gap at every paid window. A window in which the tape was shown and followed and no treat came takes the hold to `fade` times itself, and never under `floor_per_paid` times the paid windows so far, at most `floor_most`: a word paid twelve times is kept for good. A tape counts as followed where half or more of its acts (its answers that are no rest; every answer of a tape of rest alone) were given in their stretches. The sense `recall` shows the tape of the word on the ear, stretch by stretch from the word on, times the hold; a slot counts as shown at `show` or more. A word names a kind: at a hearing while the eyes rest on a thing the hand is at (within `show_range` metres; the hand and the light name nothing), the word's tally of that kind moves toward 1 by `name_rate` and its other tallies toward 0. A word that holds no shown acts and has a tally of `name_show` or more wants that kind for `want` moments, or until a thing of the kind lies within `arrive` metres or is in the mouth. A word that holds neither acts nor a name wants the hand. A word that names a kind takes no acts, and a word with shown acts takes no name."
+      "about": "A memory of what was paid with a heard word, kept by the traces of the repertoire. A word opens a window. A treat within `pay_window` moments of the word binds the trick of the window to the word, as a tape of `bins` stretches of `bin` moments. A treat marks acts: a hop, a take and a let go that took place (the room's events `hopped`, `took`, `dropped` mark the moment of the answer before them), an utterance of its own that began, and the answer to lie down. Where the window holds marked acts the trick is those acts on a resting body (drive stay, turn none), from the first marked moment to the last, and its last `bins` stretches where it is longer. Where it holds none the trick is the drive and the turn over the last `bins` stretches before the treat, the other slots at rest. By stretch and slot the tape takes the answer given (a hop, a spoken answer, a take or a let go count for their stretch where given at one moment of it; the other slots give their most frequent answer). The window begins at the word. Where the word showed no tape as it was heard and no marked act followed it, the window begins `before` moments ahead of the word, since a word said for an act reaches the mind after the act. The first paid window is taken as it was; a later one moves the tape toward it by `rate`, and a stretch of the tape past the end of the later trick moves toward nothing by `rate`. The binding's hold moves toward 1 by `gain` of the gap at every paid window. A window in which the tape was shown and followed and no treat came takes the hold to `fade` times itself, and never under `floor_per_paid` times the paid windows so far, at most `floor_most`: a word paid twelve times is kept for good. A tape counts as followed where half or more of its acts (its answers that are no rest; every answer of a tape of rest alone) were given in their stretches. The sense `recall` shows the tape of the word on the ear, stretch by stretch from the word on, times the hold; a slot counts as shown at `show` or more. A word names a kind: at a hearing where the hand, in view, showed a thing at the moment of the hearing or within `name_before` moments before it, the word's tally of that kind moves toward 1 by `name_rate` and its other tallies toward 0. The hand shows the thing the eyes rest on where it is within `show_range` metres of that thing, and the thing nearest it within `show_range` where the eyes rest on the hand itself; the hand and the light name nothing. The moments before count since a spoken word reaches the mind after it was begun, and the eyes move on. A word that holds no shown acts and has a tally of `name_show` or more wants that kind for `want` moments, or until a thing of the kind lies within `arrive` metres or is in the mouth. A word that holds neither acts nor a name wants the hand. A word that names a kind takes no acts, and a word with shown acts takes no name."
     }
   },
   "player": {
@@ -452,6 +455,9 @@
       "light": "{at [x, z]} or {at: null}",
       "add": "{kind, pos, look?, scale?} gives {id}",
       "move": "{id, pos}",
+      "lift": "{pos [x, y, z]} : the hand carries Mochi, its middle at pos; null sets it down where it is",
+      "toss": "{id, vel [x, y, z]} : a thing no heavier than the body's carry_mass leaves the hand at vel, in metres a second",
+      "poke": "{id} : a touch of the hand's finger: a lever gives its food, a bell rings, a lamp and a radio switch, a wind-up mouse runs",
       "remove": "{id}",
       "heard": "{code [208]} : an utterance from the microphone or a word chip, for the mind"
     }

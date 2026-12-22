@@ -11,12 +11,14 @@ trace, and the sense `recall` shows them while the word is on the ear.
                          paid window is taken as it was, a later one moves the tape toward it.
                          The binding's hold grows with every paid window and falls when the tape
                          was followed and nothing came; a word paid twelve times is kept for good.
-  what it names          a tally a kind, moved at a hearing while the eyes rest on a thing the
-                         hand is at. A word with a tally of 0.6 wants that kind: the sense shows
-                         the kind until a thing of it is reached. A word that holds neither acts
-                         nor a name wants the hand. A word wants nothing that lies within reach
-                         as it is heard, and a treat after the wanted thing was reached binds
-                         no tape: it paid the coming.
+  what it names          a tally a kind, moved at a hearing where the hand showed a thing of
+                         it, then or a little before (the mind keeps what was shown for
+                         `name_before` moments; the eyes rest on the thing or on the hand at
+                         it). A word with a tally of 0.6 wants that kind: the sense shows the
+                         kind until a thing of it is reached. A word that holds neither acts nor
+                         a name wants the hand. A word wants nothing that lies within reach as
+                         it is heard, and a treat after the wanted thing was reached binds no
+                         tape: it paid the coming.
 
 The trick of a window. A treat marks acts: a hop, a take, a let go and an utterance that took
 place (the room's events tell), and lying down. Where the window holds marked acts, the trick is
@@ -155,8 +157,8 @@ class Recall:
 
     def heard(self, shown: int | None = None, near=()) -> None:
         """A word reached the ear, and the repertoire holds its trace as `last`. `shown` is the
-        kind of the thing the eyes rest on where the hand is at it, None otherwise; `near` are
-        the kinds of the things within reach."""
+        kind of the thing the hand showed, at this moment or within `name_before` moments
+        before it, None otherwise; `near` are the kinds of the things within reach."""
         self._close()
         self.wanted = None
         k = self.repertoire.last

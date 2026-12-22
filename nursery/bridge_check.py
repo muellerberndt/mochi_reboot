@@ -21,8 +21,11 @@ gives through the adapter of `bridge.py`:
   mind      the reference mind with a small brain, a few moments over the room through the
             bridge's own `moment`: where it believes a ball is, and the pose it reads; the hand
             held up, moved slowly, moved fast beside the body and away from it, and moved
-            fast at it (company, no fright, a fright); and the mother leading the body to food
-            on either side, with her answers given to the room as the page gives them
+            fast at it (company, no fright, a fright); the hand picking Mochi up at a low
+            trust and at a high one (a fright, none), and setting it down; a word that names
+            the ball the hand showed a little before it, and one that comes too late; and the
+            mother leading the body to food on either side, with her answers given to the room
+            as the page gives them
 """
 from __future__ import annotations
 
@@ -495,11 +498,12 @@ def room_part(t: Table, lib, layout) -> None:
           all(n in names for n in want))
     spec = SPEC["pay"]
     others = lambda part: sum(abs(v) for k, v in pay[part].items() if k != part)
+    stroke = -4.0 * float(SPEC["needs"]["loneliness"]["stroke"])    # at a loneliness of 0.2
     t.row("pay by part: treat, stroke",
-          f"{spec['treat']} and {spec['stroke']}, nothing beside",
+          f"{spec['treat']} and {stroke:.1f} (4 times the fall of loneliness), nothing beside",
           f"{pay['treat']['treat']:.1f} and {pay['stroke']['stroke']:.1f}",
           abs(pay["treat"]["treat"] - spec["treat"]) < 1e-6 and others("treat") == 0.0
-          and abs(pay["stroke"]["stroke"] - spec["stroke"]) < 1e-6 and others("stroke") == 0.0
+          and abs(pay["stroke"]["stroke"] - stroke) < 1e-3 and others("stroke") == 0.0
           and stroked.touch[10] == 1.0)
     t.row("pay by part: meal, sleep",
           f"4 times the fall of hunger ({4 * told.get('ate', 0):.3f}), sleep above 0",
@@ -611,6 +615,73 @@ def mind_part(t: Table, lib, layout) -> None:
           f"{rules['fright']['range']} m), pay {rules['fright']['pay']}",
           f"{frights} fright, pay {paid:.1f}, trust {beside:.4f} to {view['trust']:.4f}",
           frights == 1 and abs(paid - rules["fright"]["pay"]) < 1e-9 and view["trust"] < beside)
+
+    # the hand picks Mochi up: a fright while it trusts the hand little, none where it trusts
+    # it; let go, the body stands on the floor again
+    lift_at, place_at, carry = float(rules["fright"]["lift_trust"]), bridge.FIELDS["place"], 0.46
+    for trust in (lift_at - 0.2, lift_at + 0.2):
+        held.init({"seed": 7})
+        native = Native(lib, layout)
+        for _ in range(3):
+            native.steps(6)
+            held.moment(native.moment())
+        held.mind.trust = trust
+        frights, paid, names = 0, 0.0, []
+        for _ in range(8):
+            native.message(lift={"pos": [MIDDLE[0] + 0.5, carry, MIDDLE[1]]})
+            native.steps(6)
+            m = native.moment()
+            view = held.moment(m)["view"]
+            frights += bool(view["fright"])
+            paid += view["pay"].get("fright", 0.0)
+            names += [bridge.EVENTS[int(e)] for e in m["events"][::3]]
+        up = [float(v) for v in m["senses"][place_at]]
+        native.message(lift={"pos": None})
+        native.steps(60)
+        m = native.moment()
+        view = held.moment(m)["view"]
+        down = [float(v) for v in m["senses"][place_at]]
+        carried = (abs(up[1] - carry) < 0.03 and abs(up[0] - MIDDLE[0] - 0.5) < 0.03
+                   and names.count("lifted") == 1)
+        stands = abs(down[1] - float(BODY["radius"])) < 0.01 and abs(down[0] - up[0]) < 0.03
+        told = (f"{frights} fright, pay {paid:.1f}, trust {trust:.2f} to {view['trust']:.4f}; "
+                f"carried at {up[1]:.2f} m, set down at {down[1]:.2f} m")
+        if trust < lift_at:
+            t.row(f"the hand picks Mochi up at a trust of {trust:.1f} and sets it down",
+                  f"a fright (trust under {lift_at}), pay {rules['fright']['pay']}", told,
+                  frights == 1 and abs(paid - rules["fright"]["pay"]) < 1e-9
+                  and view["trust"] < trust and carried and stands)
+        else:
+            t.row(f"the same at a trust of {trust:.1f}", "no fright, the trust as it was", told,
+                  frights == 0 and paid == 0.0 and view["trust"] == trust and carried and stands)
+
+    # a name: a word names the thing the hand showed, also where it arrives a little after
+    recall = SPEC["mind"]["recall"]
+    held.init({"seed": 7})
+    native = Native(lib, layout)
+    place = native.ball(0.5, 0.0)
+
+    def lived(moments: int, hand_at_ball: bool) -> None:
+        for _ in range(moments):
+            native.message(hand={"pos": [place[0], hover, place[1]], "down": False}
+                           if hand_at_ball else None)
+            native.steps(6)
+            held.moment(native.moment())
+
+    lived(8, True)
+    shown = held.mind.pointed is not None and held.mind.pointed[0] == KIND["ball"]
+    lived(6, False)
+    held.hear({"code": list(np.sin(np.arange(208.0)))})
+    soon = float(held.mind.recall.name[held.mind.repertoire.last, KIND["ball"]])
+    lived(int(recall["name_before"]) + 4, False)
+    held.hear({"code": list(np.cos(0.37 * np.arange(208.0) ** 1.1))})
+    late = float(held.mind.recall.name[held.mind.repertoire.last, KIND["ball"]])
+    t.row("a word 0.6 s after the hand showed a ball the eyes rested on",
+          f"names the ball: its tally at {recall['name_rate']}",
+          f"{'shown' if shown else 'not shown'}, tally {soon:.2f}",
+          shown and abs(soon - recall["name_rate"]) < 1e-9)
+    t.row(f"another word {(int(recall['name_before']) + 4) / 10:.1f} s after it", "names nothing",
+          f"tally {late:.2f}", late == 0.0)
 
     # the mother leads: her answers move the room's body, and the view names her
     led = bridge.Bridge(held.brain, "free", mother={})

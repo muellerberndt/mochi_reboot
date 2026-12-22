@@ -45,6 +45,18 @@ pub const LANDING_SPEED: f32 = 0.5;
 pub const PAIN_PER_SPEED: f32 = 0.5;
 /// Radius of the hand's ball.
 pub const HAND_RADIUS: f32 = 0.06;
+/// Largest speed, in m/s, at which a lifted Mochi follows the place the hand gives.
+pub const LIFT_SPEED: f32 = 3.0;
+/// How fast a lifted Mochi closes on that place, per second of distance.
+pub const LIFT_GAIN: f32 = 12.0;
+/// Speed, in m/s, at which the hand sets Mochi down. It is under `LANDING_SPEED` of a fall
+/// that hurts by far, so a set down Mochi lands and is not hit.
+pub const SET_DOWN_SPEED: f32 = 0.8;
+/// Steps a lift holds with no word from the hand (2 s). After them the hand sets Mochi down:
+/// a page that went away leaves no Mochi in the air.
+pub const LIFT_HOLD: u32 = 120;
+/// Largest speed, in m/s, a tossed thing leaves the hand with.
+pub const TOSS_SPEED: f32 = 5.0;
 /// Largest speed of the hand, in m/s.
 pub const HAND_SPEED: f32 = 4.0;
 /// How fast the hand closes on the place the player gives, per second of distance.
@@ -59,8 +71,6 @@ pub const STROKE_GAP: f32 = 1.0;
 pub const TREAT_SHOW: f32 = 1.0;
 /// Fall of boredom per unit of curiosity pay.
 pub const BOREDOM_PER_CURIOSITY: f32 = 0.25;
-/// Fall of loneliness at a stroke.
-pub const LONELY_STROKE: f32 = 0.15;
 /// Fall of loneliness at a heard voice.
 pub const LONELY_VOICE: f32 = 0.10;
 /// Fall of loneliness per second while the hand is near.
@@ -99,11 +109,11 @@ impl Pay {
 }
 
 /// Names of the events. The first 14 are the contract's; `sound` (a radio plays a
-/// pattern), `switched` (a lamp or radio changed state) and `ran` (a wind-up mouse
-/// started) are added by the room.
-pub const EVENT_NAMES: [&str; 17] = [
+/// pattern), `switched` (a lamp or radio changed state), `ran` (a wind-up mouse started)
+/// and `lifted` (the hand took Mochi off the floor) are added by the room.
+pub const EVENT_NAMES: [&str; 18] = [
     "ate", "took", "dropped", "hopped", "landed", "hit", "rang", "pressed", "treat", "stroke",
-    "slept", "woke", "said", "heard", "sound", "switched", "ran",
+    "slept", "woke", "said", "heard", "sound", "switched", "ran", "lifted",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +136,7 @@ pub enum EventKind {
     Sound,
     Switched,
     Ran,
+    Lifted,
 }
 
 impl EventKind {
@@ -306,6 +317,15 @@ pub struct Hand {
     pub(crate) col: ColliderHandle,
 }
 
+/// Mochi in the hand: where its middle is carried to, and whether it is being set down.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lift {
+    pub(crate) target: [f32; 3],
+    pub(crate) down: bool,
+    /// Steps since the hand last gave a place.
+    pub(crate) quiet: u32,
+}
+
 /// A view of Mochi's body for callers and tests.
 #[derive(Clone, Copy, Debug)]
 pub struct Mochi {
@@ -322,6 +342,8 @@ pub struct Mochi {
     pub lying: bool,
     pub on_ground: bool,
     pub in_air: bool,
+    /// The hand holds it off the floor, or is setting it down.
+    pub lifted: bool,
     /// Id of the thing in the mouth.
     pub carried: Option<u32>,
     /// 0 empty, 1 holding, 2 biting.
@@ -417,6 +439,7 @@ pub struct World {
     pub(crate) things: Vec<Thing>,
     pub(crate) next_id: u32,
     pub(crate) hand: Option<Hand>,
+    pub(crate) lift: Option<Lift>,
     pub(crate) light: Option<[f32; 2]>,
 
     pub(crate) pay: Pay,
@@ -531,6 +554,7 @@ impl World {
             things: Vec::new(),
             next_id: FIRST_ID,
             hand: None,
+            lift: None,
             light: None,
             pay: Pay::default(),
             sleep_fall: 0.0,
@@ -669,6 +693,7 @@ impl World {
             lying: self.lying,
             on_ground: self.grounded,
             in_air: self.air_steps >= 3,
+            lifted: self.lift.is_some(),
             carried: self.carried,
             mouth,
             speaking: self.speaking,
@@ -1038,6 +1063,82 @@ impl World {
         true
     }
 
+    /// The hand takes Mochi off the floor and carries it to `pos`, the place of its middle,
+    /// or with `None` sets it down where it is. A lifted Mochi follows the place given at
+    /// `LIFT_SPEED` at most; it neither walks nor hops, and it can turn. A Mochi that lay
+    /// gets up as it is lifted. The first call of a lift tells the event `lifted`. A hand
+    /// that gives no place for `LIFT_HOLD` steps sets it down.
+    pub fn lift_mochi(&mut self, pos: Option<[f32; 3]>) {
+        let Some(p) = pos else {
+            if let Some(lift) = self.lift.as_mut() {
+                lift.down = true;
+            }
+            return;
+        };
+        if !(p[0].is_finite() && p[1].is_finite() && p[2].is_finite()) {
+            return;
+        }
+        let r = self.spec.radius;
+        let [fx, fz] = self.spec.floor;
+        let target = [
+            clamp(p[0], r, fx - r),
+            clamp(p[1], r, self.spec.wall_height - r),
+            clamp(p[2], r, fz - r),
+        ];
+        if self.lift.is_none() {
+            if self.lying {
+                self.lying = false;
+                self.since[SINCE_WOKE] = 0;
+                self.push(EventKind::Woke, 0, 0.0);
+            }
+            self.push(EventKind::Lifted, HAND_ID, target[1]);
+        }
+        self.lift = Some(Lift { target, down: false, quiet: 0 });
+    }
+
+    /// Whether the hand holds Mochi off the floor or is setting it down.
+    pub fn lifted(&self) -> bool {
+        self.lift.is_some()
+    }
+
+    /// A thing leaves the hand at a velocity, `TOSS_SPEED` at most. The hand throws what the
+    /// mouth can carry: a thing heavier than the body's `carry_mass` stays where it is, and
+    /// so do a thing in Mochi's mouth and a treat at its mouth. A thing this light at this
+    /// speed is no hit where it strikes the body.
+    pub fn toss(&mut self, id: u32, vel: [f32; 3]) -> bool {
+        if !(vel[0].is_finite() && vel[1].is_finite() && vel[2].is_finite()) {
+            return false;
+        }
+        let Some(idx) = self.index_of(id) else {
+            return false;
+        };
+        let t = &self.things[idx];
+        if t.shown > 0.0 || self.carried == Some(id) || t.mass > self.spec.carry_mass {
+            return false;
+        }
+        let Some(h) = self.things[idx].body else {
+            return false;
+        };
+        let speed = sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+        let k = if speed > TOSS_SPEED { TOSS_SPEED / speed } else { 1.0 };
+        let rb = &mut self.phys.bodies[h];
+        rb.set_linvel(Vector::new(vel[0] * k, vel[1] * k, vel[2] * k), true);
+        true
+    }
+
+    /// A touch of the hand's finger on a thing: a radio and a lamp switch, a lever gives
+    /// food, a bell rings, a wind-up mouse starts. Other things take no notice.
+    pub fn poke(&mut self, id: u32) -> bool {
+        let Some(idx) = self.index_of(id) else {
+            return false;
+        };
+        if self.things[idx].kind == Kind::Radio {
+            return self.switch(id, None);
+        }
+        self.bumped(id, HAND_ID, 1.0);
+        true
+    }
+
     /// Switches a lamp or a radio. `on` absent toggles it.
     pub fn switch(&mut self, id: u32, on: Option<bool>) -> bool {
         let Some(idx) = self.index_of(id) else {
@@ -1069,7 +1170,8 @@ impl World {
     }
 
     /// Moves the hand toward a place, or takes it away. `treat` sets whether it holds
-    /// a treat; `None` leaves that as it is.
+    /// a treat; `None` leaves that as it is. With `down` the hand is a solid ball; held up
+    /// it touches nothing.
     pub fn set_hand(&mut self, pos: Option<[f32; 3]>, down: bool, treat: Option<bool>) {
         let Some(p) = pos else {
             if let Some(h) = self.hand.take() {
@@ -1087,15 +1189,13 @@ impl World {
             clamp(p[1], r, self.spec.wall_height - r),
             clamp(p[2], r, fz - r),
         ];
-        let pressed = match self.hand.as_mut() {
+        match self.hand.as_mut() {
             Some(h) => {
-                let pressed = down && !h.down;
                 h.target = target;
                 h.down = down;
                 if let Some(t) = treat {
                     h.treat = t;
                 }
-                pressed
             }
             None => {
                 let rb = RigidBodyBuilder::kinematic_position_based().translation(v3(target));
@@ -1113,27 +1213,13 @@ impl World {
                     body,
                     col,
                 });
-                down
             }
-        };
-        if pressed {
-            // A press of the hand on a radio switches it.
-            let mut hit = None;
-            for t in &self.things {
-                if t.kind != Kind::Radio || t.held {
-                    continue;
-                }
-                let (tp, _) = self.pose_of(t);
-                let near = hypot(tp[0] - target[0], tp[2] - target[2])
-                    <= t.form.floor_radius(t.scale) + r + 0.04;
-                let above = target[1] <= tp[1] + 0.5 * t.scale[1] + 0.25;
-                if near && above {
-                    hit = Some(t.id);
-                    break;
-                }
-            }
-            if let Some(id) = hit {
-                self.switch(id, None);
+        }
+        // A hand held up touches nothing: it shows, strokes and keeps company. Pressed down
+        // it is a solid ball that pushes toys and can strike.
+        if let Some(h) = &self.hand {
+            if let Some(col) = self.phys.colliders.get_mut(h.col) {
+                col.set_enabled(down);
             }
         }
     }
@@ -1144,10 +1230,12 @@ impl World {
         self.stroke_touch = true;
         if self.stroke_wait <= 0.0 {
             self.stroke_wait = STROKE_GAP;
-            self.pay.stroke += self.spec.pay_stroke;
-            self.lower(LONELINESS, LONELY_STROKE);
+            // A stroke is paid by the loneliness it takes away, as a meal is by hunger.
+            let fall = self.lower(LONELINESS, self.spec.lonely_stroke);
+            let pay = self.spec.pay_stroke_gain * fall;
+            self.pay.stroke += pay;
             self.since[SINCE_STROKE] = 0;
-            self.push(EventKind::Stroke, HAND_ID, self.spec.pay_stroke);
+            self.push(EventKind::Stroke, HAND_ID, pay);
         }
     }
 
@@ -1384,7 +1472,7 @@ impl World {
         self.head = clamp(self.head + dh, -sp.head_turn, sp.head_turn);
 
         // Lying down and getting up.
-        let want = self.answers[5] == 1;
+        let want = self.answers[5] == 1 && self.lift.is_none();    // no one lies in the hand
         if want && !self.lying && self.grounded {
             self.lying = true;
             self.push(EventKind::Slept, 0, 0.0);
@@ -1398,6 +1486,35 @@ impl World {
             let rb = &self.phys.bodies[self.body];
             (rb.linvel(), rb.angvel(), yaw_of(a4(rb.rotation())))
         };
+        if let Some(lift) = self.lift.as_mut() {
+            lift.quiet += 1;
+            if lift.quiet > LIFT_HOLD {
+                lift.down = true;
+            }
+        }
+        if let Some(lift) = self.lift {
+            // In the hand: the body goes where the hand carries it, or straight down to
+            // the floor while it is set down. It turns as it answers.
+            if lift.down && self.grounded {
+                self.lift = None;
+            } else {
+                let p = self.phys.bodies[self.body].translation();
+                let (target, most) = if lift.down {
+                    ([p.x, sp.radius, p.z], SET_DOWN_SPEED)
+                } else {
+                    (lift.target, LIFT_SPEED)
+                };
+                let d = Vector::new(target[0] - p.x, target[1] - p.y, target[2] - p.z);
+                let len = d.length();
+                let k = if len < 1.0e-4 { 0.0 } else { LIFT_GAIN.min(most / len) };
+                let turn = self.answers[1] as f32 - 1.0;
+                let dw = clamp(turn * sp.turn_rate - w.y, -TURN_ACCEL * dt, TURN_ACCEL * dt);
+                let rb = &mut self.phys.bodies[self.body];
+                rb.set_linvel(d * k, true);
+                rb.set_angvel(Vector::new(0.0, w.y + dw, 0.0), true);
+                return;
+            }
+        }
         let drive = if self.lying {
             0.0
         } else {
@@ -1597,7 +1714,10 @@ impl World {
             let under = hd.pos[1] - HAND_RADIUS;
             let speed = sqrt(hd.vel[0] * hd.vel[0] + hd.vel[1] * hd.vel[1] + hd.vel[2] * hd.vel[2]);
             on_top = dxz <= sp.radius + 0.03 && under >= top - 0.05 && under <= top + 0.12;
-            stroking = on_top && speed >= STROKE_SPEEDS[0] && speed <= STROKE_SPEEDS[1];
+            stroking = on_top
+                && self.lift.is_none()
+                && speed >= STROKE_SPEEDS[0]
+                && speed <= STROKE_SPEEDS[1];
         }
         // Slow motion on top adds up to a stroke; leaving the top starts the count again.
         if stroking {
