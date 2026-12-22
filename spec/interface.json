@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "about": "The contract between Mochi's room, its mind and the page. The room (world/), the mind (mind/) and the composition of the brain (nursery/) read this file. Widths are fixed here; a change of any width is a new version and a new brain.",
+  "version": 2,
+  "about": "The contract between Mochi's room, its mind and the page. The room (world/), the mind (mind/) and the composition of the brain (nursery/) read this file. Widths are fixed here; a change of any width the brain takes (`brain_senses`) is a new version and a new brain.",
   "room": {
     "floor": [
       4.0,
@@ -119,7 +119,7 @@
     },
     "ear": {
       "width": 208,
-      "about": "The code of the last utterance heard, 16 frames of 13 cepstral values, held for 5 moments and zero otherwise."
+      "about": "The code of the last utterance heard: 16 frames of 13 log-mel band levels (the library's Ear(frames=16, bands=13)), zero with nothing heard. The mind holds it as `mind.ear` says."
     }
   },
   "sense_order": [
@@ -134,6 +134,69 @@
     "ear"
   ],
   "own_inputs": 484,
+  "brain_senses": {
+    "about": "The senses as the brain takes them. The mind makes them from the room's senses above and from the brain's own map: every reading on tuned cells (bell-shaped fields, one field apart in width). The brain is composed on these widths; `senses` above are what the room gives.",
+    "order": [
+      "ring",
+      "eyes",
+      "gaze",
+      "rays",
+      "touch",
+      "body",
+      "needs",
+      "since",
+      "ear"
+    ],
+    "ring": {
+      "width": 336,
+      "about": "The remembered world by kind in the body's frame. For each of the 16 kinds, in the order of `kinds`, the nearest thing of that kind the map keeps: its bearing on 12 fields around the circle (field k centred k times 30 degrees to the left), its distance on 8 fields (centres at 6, 10, 17, 29, 48, 81, 137 and 230 cm, a factor of 2^0.75 apart, the bells in log distance), and seen at this moment (1). Zero for a kind the map holds nothing of.",
+      "kinds": 16,
+      "bearing": 12,
+      "distance": 8
+    },
+    "eyes": {
+      "width": 48,
+      "about": "As `senses.eyes`: the look of the thing the eyes rest on, which is the focus's thing, else the nearest thing in view straight ahead of the head."
+    },
+    "gaze": {
+      "width": 25,
+      "about": "The bearing of the thing the eyes rest on (12 fields around the circle), its distance (8 fields, as in the ring), the head's turn on 3 fields from -75 to 75 degrees, whether the focus chose the thing (1), whether it is seen at this moment (1)."
+    },
+    "rays": {
+      "width": 48,
+      "about": "Each of the 16 rays' nearness on 3 fields from 0 to 1."
+    },
+    "touch": {
+      "width": 12,
+      "about": "As `senses.touch`."
+    },
+    "body": {
+      "width": 42,
+      "about": "Speed ahead on 4 fields, turn rate on 3, speed upward on 3, then in the air, lying and the three mouth readings as given (5), the heading on 8 fields around the circle, x on 6 fields, z on 6, the last drive answer (3, one of them 1), the last turn answer (3), the last voice answer (1)."
+    },
+    "needs": {
+      "width": 20,
+      "about": "As `senses.needs`."
+    },
+    "since": {
+      "width": 24,
+      "about": "As `senses.since`."
+    },
+    "ear": {
+      "width": 208,
+      "about": "As `senses.ear`, times the strength `mind.ear` gives."
+    },
+    "own_inputs": 763,
+    "voice": {
+      "width": 208,
+      "about": "Mochi's own utterance in the ear's format, held while it sounds."
+    },
+    "map_read": {
+      "width": 896,
+      "about": "The settled read of the brain's map, which the brain takes from its map itself: where (832) and what (64)."
+    },
+    "inputs": 1867
+  },
   "actions": {
     "slots": [
       {
@@ -244,9 +307,60 @@
       "surprise": "the moment's surprise and the usual one",
       "pay": "{meal, treat, stroke, sleep, curiosity, hit, total} of the moment",
       "answers": "the six slot answers",
-      "said": "{code [208], source} when it speaks",
+      "said": "{code [208], what: paid, word or call} at the moment an utterance begins",
       "recalled": "{moment, strength} when the recall memory reads a kept moment",
       "resting": "true while the moment is a rest"
+    }
+  },
+  "mind": {
+    "about": "The rules of the mind between the room and the brain that are no part of the brain. The reference is nursery/mind.py.",
+    "ear": {
+      "hold": 3,
+      "echo": 20,
+      "centre": "bands",
+      "tilt": [
+        0.088,
+        0.0934,
+        0.0847,
+        0.0526,
+        0.0153,
+        -0.0183,
+        -0.0259,
+        -0.0242,
+        -0.0322,
+        -0.0496,
+        -0.0598,
+        -0.0611,
+        -0.0629
+      ],
+      "depth": 0.4752,
+      "about": "The brain takes a heard code with each band's mean over the utterance's 16 frames taken out, at unit length. What a voice and a microphone lay on every word alike (a level a band) goes with it, and two words lie apart: on the word table (nursery/words) the takes of one word are alike at a median cosine of 0.89 and two words at 0.19, against 0.97 and 0.74 for the codes as the ear gives them. To sound a code the brain gives, the page gives the voice `tilt` (a level a band, the same in every frame) plus `depth` times the code at unit length. An utterance is on the ear at full strength for `hold` moments; its echo fades in equal steps to zero over `echo` more. A new utterance replaces it. The page keeps the ear shut while Mochi's own voice sounds."
+    },
+    "voice": {
+      "hold": 4,
+      "gap": 6,
+      "about": "A spoken answer begins an utterance of `hold` moments, on the voice sense for as long; `gap` moments of silence follow, and a spoken answer during either begins nothing."
+    },
+    "said": {
+      "recite": 0.15,
+      "about": "What an utterance is: a sound the brain's records were paid for at moments like this one (`paid`); else a word of the repertoire, where the records bring one back for the moment or, with the chance `recite`, one drawn by its depth (`word`); else Mochi's own call (`call`), a made-up sound drawn from its seed."
+    },
+    "repertoire": {
+      "agree": 0.65,
+      "fade": 0.995,
+      "take": 0.0001,
+      "most": 12,
+      "traces": 64,
+      "about": "Every heard utterance leaves a trace or deepens the trace like it (cosine `agree` between the codes as the brain takes them) by one, and every other trace fades by `fade`. The trace heard is taken up as a word with the chance `take` times its depth squared. At most `most` words and `traces` traces."
+    },
+    "curiosity": {
+      "gain": 0.25,
+      "cap": 0.5,
+      "about": "The curiosity pay of a moment: for each thing the map holds, the map's surprise at its cells (cut at 3, over 3), summed, times `gain`, at most `cap`."
+    },
+    "sleep": {
+      "rest_every": 50,
+      "about": "While it sleeps, one moment in `rest_every` is a rest of the brain."
     }
   },
   "player": {

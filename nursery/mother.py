@@ -1,12 +1,26 @@
 """The mother: the answers a young Mochi is shown in the nursery.
 
-She acts on what the young one's own mind holds (its map's things in its body's frame, its
-needs, its rays and touch) and knows the kinds, which the young one does not: it reads looks.
-She shows four habits: walk to food and eat when hungry, walk to the bed and lie down when
-tired, go to a thing and handle it, and move about the room otherwise. Which thing is the
-setting `play_by`: "memory" is a thing she has not seen it play with for long, "focus" is the
-thing its own focus rests on.
-She is used in the nursery alone. A pet in the page has no mother.
+She acts on what the young one's own mind holds (its map's things in its body's frame, the
+thing its focus rests on, its needs, its rays and touch) and knows the kinds, which the young
+one does not: it reads looks. Her answer at a moment follows from those senses, so a brain can
+learn it from them. She shows:
+
+  rest    tired (0.7): walk to the bed and lie down (with no bed known, where it stands);
+          lying, stay down while tired at 0.5 or more. A body that lies down untired gets up.
+  eat     hungry, food known: walk to it and take it
+  press   hungry, no food known, a lever known: walk into the lever
+  beg     hungry, no food known, the bowl known: walk to the bowl, stand before it and call
+  seek    hungry and none of them known: move about
+  play    the focus rests on a toy, the hand or the light: go to it; hop at a box or a ramp;
+          take what can be carried, away from the bed
+  carry   something in the mouth: bring it to the bed and let go there (with no bed known,
+          move about with it)
+  roam    otherwise: straight ahead
+
+and a call in answer to a stroke, and calls while it is lonely and up. She walks the free way
+nearest her goal: of the sixteen directions her rays read, one with free floor for a body's
+width, on the side she turns to. She is used in the nursery alone. A pet in the page has no
+mother.
 """
 from __future__ import annotations
 
@@ -23,49 +37,44 @@ EDIBLE = (KIND["food"], KIND["treat"])
 TOYS = tuple(KIND[k] for k in ("ball", "block", "box", "ramp", "bell", "mouse", "lamp",
                                "lever", "radio", "other", "light", "hand"))
 CARRIED = tuple(KIND[k] for k in ("block", "bell", "other"))
+CLIMBED = (KIND["box"], KIND["ramp"])
 REACH, RADIUS = float(BODY["reach"]), float(BODY["radius"])
+RAYS = np.array([wrap(k * 2.0 * np.pi / 16.0) for k in range(16)])
+AHEAD_OF = {"bearing": 0.0, "distance": 9.0}
 
 
 class Mother:
-    def __init__(self, seed: int = 0, echo: float = 0.15, play: int = 120,
-                 hungry: float = 0.5, tired: float = 0.7, play_by: str = "memory") -> None:
-        if play_by not in ("memory", "focus"):
-            raise ValueError("play_by is 'memory' or 'focus'")
-        self.rng = np.random.default_rng(seed)
-        self.echo, self.play, self.hungry, self.tired = echo, play, hungry, tired
-        self.play_by = play_by
-        self.played: dict = {}        # a thing's key: the moments spent on it
-        self.resting = False
-        self.carrying = 0
-        self.scan = (NONE, 0)
+    def __init__(self, seed: int = 0, hungry: float = 0.5, tired: float = 0.7,
+                 rested: float = 0.5, lonely: float = 0.8) -> None:
+        self.hungry, self.tired, self.rested, self.lonely = hungry, tired, rested, lonely
         self.doing = "roam"
 
-    @staticmethod
-    def _key(thing: dict) -> tuple:
-        return (thing["kind"], *np.round(thing["look"][:3], 1))
+    def _way(self, bearing: float, distance: float, sensed) -> float:
+        """The direction to walk in for a goal at `bearing` and `distance`: the goal's own
+        where the floor is free for the next step (0.35 m, less near the goal), else the free
+        direction nearest it, on the side the body turns to where it turns."""
+        free = -np.log(np.clip(sensed.rays, 1e-6, 1.0))
+        need = float(np.clip(distance - 0.37, 0.0, 0.35))
+        passable = (free >= need) & (np.roll(free, 1) >= 0.6 * need) & (
+            np.roll(free, -1) >= 0.6 * need)
+        if passable[int(round(bearing / (2.0 * np.pi / 16.0))) % 16] or not passable.any():
+            return bearing
+        off = (RAYS - bearing + np.pi) % (2.0 * np.pi) - np.pi
+        turning = int(round(float(sensed.body[14]) * 2.0))
+        side = 1.0 if turning == LEFT else -1.0 if turning == RIGHT else 0.0
+        cost = np.where(passable, np.abs(off) - 0.4 * (np.sign(off) == side), np.inf)
+        return float(RAYS[int(cost.argmin())])
 
-    def _steer(self, thing: dict, stop: float = 0.0) -> tuple[int, int]:
-        bearing, distance = thing["bearing"], thing["distance"]
-        turn = LEFT if bearing > 0.2 else RIGHT if bearing < -0.2 else NONE
-        drive = AHEAD if abs(bearing) < 0.8 and distance > stop else STAY
+    def _steer(self, thing: dict, sensed, stop: float = 0.0) -> tuple[int, int]:
+        way = self._way(thing["bearing"], thing["distance"], sensed)
+        turn = LEFT if way > 0.2 else RIGHT if way < -0.2 else NONE
+        drive = AHEAD if abs(way) < 0.8 and thing["distance"] > stop else STAY
+        if turn != NONE and sensed.rays[0] > np.exp(-0.25):
+            drive = STAY            # she turns on the spot before what stands close ahead
         return drive, turn
 
     def _roam(self, sensed) -> tuple[int, int]:
-        rays = sensed.rays
-        turn, left = self.scan
-        if left > 0:
-            self.scan = (turn, left - 1)
-        elif rays[0] > np.exp(-0.4) or max(rays[1], rays[15]) > np.exp(-0.25):
-            freer = LEFT if rays[1:5].sum() < rays[12:16].sum() else RIGHT
-            self.scan = (freer, 4)
-            turn = freer
-        elif self.rng.random() < 0.04:
-            self.scan = (int(self.rng.choice([LEFT, RIGHT])), int(self.rng.integers(3, 12)))
-            turn = self.scan[0]
-        else:
-            turn = NONE
-        blocked = rays[0] > np.exp(-0.12)
-        return (STAY if blocked else AHEAD), turn
+        return self._steer(AHEAD_OF, sensed)
 
     def shown(self, mind, sensed) -> np.ndarray:
         """The six answers shown at this moment."""
@@ -73,78 +82,60 @@ class Mother:
         things = mind.things
         drive, turn, hop, mouth, voice, lie = STAY, NONE, 0, HOLD, QUIET, UP
         holding = sensed.body[7] > 0.5
-        if tiredness >= self.tired:
-            self.resting = True
-        elif tiredness < 0.1:
-            self.resting = False
-        food = [t for t in things if t["kind"] in EDIBLE]
-        beds = [t for t in things if t["kind"] == KIND["bed"]]
-        if self.play_by == "focus":   # the thing its own focus rests on
-            thing, focused = mind.attended
-            fresh = [thing] if focused and thing is not None and thing["kind"] in TOYS else []
-        else:                         # a thing she has not seen it play with for long
-            fresh = [t for t in things if t["kind"] in TOYS
-                     and self.played.get(self._key(t), 0) < self.play]
-        if self.resting:
+        resting = tiredness >= self.tired or (sensed.body[5] > 0.5 and tiredness >= self.rested)
+        nearest = lambda kinds: min((t for t in things if t["kind"] in kinds),
+                                    key=lambda t: t["distance"], default=None)
+        thing, focused = mind.attended
+        toy = thing if focused and thing is not None and thing["kind"] in TOYS else None
+        bed = nearest((KIND["bed"],))
+        if resting:
             self.doing = "rest"
-            bed = min(beds, key=lambda t: t["distance"]) if beds else None
             if bed is None or bed["distance"] < 0.12 or tiredness > 0.95:
                 lie = DOWN
             else:
-                drive, turn = self._steer(bed)
+                drive, turn = self._steer(bed, sensed)
             mouth = LET_GO if holding else HOLD
-        elif hunger >= self.hungry and (food or any(
-                t["kind"] in (KIND["bowl"], KIND["lever"]) for t in things)):
-            self.doing = "eat"
+        elif hunger >= self.hungry:
             mouth = LET_GO if holding else HOLD
-            if food:
-                meal = min(food, key=lambda t: t["distance"])
-                drive, turn = self._steer(meal, stop=RADIUS + 0.03)
-                if meal["distance"] <= REACH and abs(meal["bearing"]) < 0.5 and not holding:
+            meal, lever, bowl = nearest(EDIBLE), nearest((KIND["lever"],)), nearest((KIND["bowl"],))
+            if meal is not None:
+                self.doing = "eat"
+                drive, turn = self._steer(meal, sensed, stop=RADIUS + 0.03)
+                if (meal["distance"] <= REACH + 0.03 and abs(meal["bearing"]) < 0.5
+                        and not holding):
                     mouth = TAKE
+            elif lever is not None:
+                self.doing = "press"
+                drive, turn = self._steer(lever, sensed)
+            elif bowl is not None:
+                self.doing = "beg"
+                drive, turn = self._steer(bowl, sensed, stop=0.3)
+                if bowl["distance"] <= 0.35 and abs(bowl["bearing"]) < 0.8:
+                    voice = SPEAK
             else:
-                levers = [t for t in things if t["kind"] == KIND["lever"]]
-                bowls = [t for t in things if t["kind"] == KIND["bowl"]]
-                goal = min(levers or bowls, key=lambda t: t["distance"])
-                if goal["distance"] < 0.3 and not levers:
-                    drive, turn = self._roam(sensed)       # an empty bowl: look elsewhere
-                else:
-                    drive, turn = self._steer(goal)
-        elif fresh or self.carrying:
-            self.doing = "play"
-            if self.carrying:
-                self.carrying -= 1
+                self.doing = "seek"
                 drive, turn = self._roam(sensed)
-                mouth = HOLD if self.carrying else LET_GO
+        elif holding:
+            self.doing = "carry"
+            if bed is None:
+                drive, turn = self._roam(sensed)
+            elif bed["distance"] > 0.45:
+                drive, turn = self._steer(bed, sensed)
             else:
-                toy = min(fresh, key=lambda t: t["distance"])
-                key = self._key(toy)
-                drive, turn = self._steer(toy)
-                if toy["distance"] < 0.6:
-                    self.played[key] = self.played.get(key, 0) + 1
-                    if toy["kind"] in (KIND["box"], KIND["ramp"]) and self.rng.random() < 0.15:
-                        hop = 1
-                if (toy["kind"] in CARRIED and toy["distance"] <= REACH
-                        and abs(toy["bearing"]) < 0.5 and not holding):
-                    mouth, self.carrying = TAKE, int(self.rng.integers(10, 30))
+                mouth = LET_GO
+        elif toy is not None:
+            self.doing = "play"
+            drive, turn = self._steer(toy, sensed)
+            ahead = abs(toy["bearing"]) < 0.5
+            if (toy["kind"] in CARRIED and toy["distance"] <= REACH + 0.03 and ahead
+                    and (bed is None or bed["distance"] > 0.8)):
+                mouth = TAKE
+            if (toy["kind"] in CLIMBED and toy["distance"] < 0.45 and ahead
+                    and sensed.touch[8] > 0.5):
+                hop = 1
         else:
             self.doing = "roam"
             drive, turn = self._roam(sensed)
-            mouth = LET_GO if holding else HOLD
-        if mind.heard is not None and self.rng.random() < self.echo / max(1, mind.gene["ear_hold"]):
+        if lie == UP and (sensed.touch[10] > 0.5 or float(sensed.raw_needs[3]) >= self.lonely):
             voice = SPEAK
         return np.array([drive, turn, hop, mouth, voice, lie])
-
-
-def bearing_to(at: np.ndarray, heading: float, place: np.ndarray) -> float:
-    to = np.asarray(place, dtype=float) - at
-    return wrap(float(np.arctan2(to[1], to[0])) - heading)
-
-
-def weight_of(shown: np.ndarray, rare: float) -> float:
-    """A lesson's weight: `rare` where it shows an answer that is seldom the right one (a
-    turn, a hop, taking or letting go, speaking, lying down), else 1. Without it a young brain
-    settles on each slot's most frequent answer."""
-    seldom = (shown[1] != NONE or shown[2] == 1 or shown[3] != HOLD or shown[4] == SPEAK
-              or shown[5] == DOWN)
-    return float(rare) if seldom else 1.0

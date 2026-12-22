@@ -8,8 +8,23 @@ The Python here is the reference for the Rust mind the page runs (`mind/`). One 
    head;
 4. the moment's pay is the room's (meal, treat, stroke, sleep, hit) and the curiosity pay,
    which is the surprise on the map;
-5. the brain lives the moment and answers its six slots; a spoken answer takes its sound from
-   the brain's bound records (`brain.say`).
+5. the brain lives the moment and answers its six slots.
+
+The ear. Two words as the ear codes them lie close (cosine 0.74 at the median of the word
+table), most of each code being the level a band that a voice and a microphone lay on every
+word. The brain takes a heard code with each band's mean over the utterance taken out
+(`contract.adapted`): the takes of one word stay alike (0.89), two words lie apart (0.19), and
+another microphone changes neither. The ear holds an utterance for `ear_hold` moments and its
+fading echo for `ear_echo` more: a word is on the ear while the acts that answer it are chosen.
+The page keeps the ear shut while Mochi's own voice sounds.
+
+The voice. A spoken answer begins an utterance of `voice_hold` moments, and `voice_gap`
+moments of silence follow it. What is said: a sound the brain was paid for at moments like this
+one (`Brain.say`, its records of bound moments); else a word of its repertoire
+(`repertoire.py`), where the records bring one back for the moment or, at one utterance in
+seven (`recite`), one drawn by how often it was heard; else its own call, a sound it is born
+with and no other Mochi has. Words are rare: a heard sound becomes a word of the repertoire
+with a small chance that grows with how often a sound like it was heard.
 
 Nothing here chooses an action. The ring is a fixed read of the map in the body's frame; the
 gene `ring=False` leaves it silent, for a brain that reads the map's own sense alone. A brain
@@ -23,14 +38,23 @@ import numpy as np
 
 from contract import (ANSWER, BEARINGS, EAR, FLOOR, KINDS, LOOK, PER_BEARING, READINGS,
                       RING_BEARING, RING_NEAR, RING_PER_KIND, SENSES, SLOT, SLOTS, SPEC, TUNED,
-                      along, around, body_tuned, look_read, look_rows, rays_tuned, wrap)
+                      adapted, along, around, body_tuned, look_read, look_rows, made_up, near,
+                      rays_tuned, wrap)
+from repertoire import Repertoire
+from rows import whole
 
+RULES = SPEC["mind"]
 GENES = {
     "ring": True,          # the map read in the body's frame
-    "curiosity": 0.25,     # pay for a thing's full surprise on the map
-    "curiosity_cap": 0.5,  # the most curiosity pays a moment
-    "ear_hold": 3,         # moments an utterance stays on the ear
-    "rest_every": 50,      # moments between two rests while asleep
+    "curiosity": float(RULES["curiosity"]["gain"]),    # pay for a thing's full surprise on the map
+    "curiosity_cap": float(RULES["curiosity"]["cap"]),  # the most curiosity pays a moment
+    "ear_hold": int(RULES["ear"]["hold"]),             # moments an utterance stays on the ear
+    "ear_echo": int(RULES["ear"]["echo"]),             # moments its echo fades over after that
+    "voice_hold": int(RULES["voice"]["hold"]),         # moments an utterance of its own lasts
+    "voice_gap": int(RULES["voice"]["gap"]),           # moments of silence after it
+    "repertoire": True,    # words are the few heard sounds it took up (`repertoire.py`)
+    "recite": float(RULES["said"]["recite"]),          # the chance an utterance with no word for the moment is a word
+    "rest_every": int(RULES["sleep"]["rest_every"]),   # moments between two rests while asleep
     "near": 0.3,           # metres within which a thing is the focus's thing
     "ahead": 0.26,         # radians around the head's direction the eyes rest on with no focus
 }
@@ -38,29 +62,70 @@ SILENT_LOOK = {name: np.zeros((1, LOOK.widths[name])) for name in READINGS}
 
 
 class Mind:
-    def __init__(self, brain, room, **genes) -> None:
+    def __init__(self, brain, room, seed: int = 0, **genes) -> None:
         unknown = set(genes) - set(GENES)
         if unknown:
             raise ValueError(f"no gene {sorted(unknown)[0]!r}")
         self.gene = {**GENES, **genes}
         self.brain, self.room, self.home = brain, room, brain.space
+        self.rng = np.random.default_rng((seed, 5))
+        self.call = adapted(EAR.code(made_up(np.random.default_rng((seed, 6)))))
+        self.repertoire = Repertoire(EAR.width, seed, **{
+            k: RULES["repertoire"][k] for k in ("agree", "fade", "take", "most", "traces")})
+        self.uttering = self.quiet = 0      # moments left of its utterance, and of the silence
+        self.said: str | None = None        # what the utterance begun at this moment is
         ring = brain.senses["ring"]
         self.tuned = (ring.stop - ring.start) == TUNED["ring"]   # how this brain takes its senses
         room.watch(self.home.centers)
-        self.heard: list | None = None      # an utterance on the ear and the moments it stays
+        self.heard: list | None = None      # an utterance on the ear and its age in moments
         self.saying: np.ndarray | None = None
         # a sampled action awaits its outcome (a loaded brain may hold one)
         self.pending = getattr(brain, "decision_id", None) is not None
         self.asleep_for = 0
         self.things: list = []              # the map's things in the body's frame
+        self.own = np.zeros(len(SLOTS), dtype=int)   # the brain's own answers of the last moment
         self.attended: tuple = (None, False)  # the thing the eyes rest on; whether the focus chose it
         self.view: dict = {}
         self.moments = 0
 
-    def hear(self, code: np.ndarray) -> None:
-        """An utterance reaches the ear: the code the ear gives (`contract.EAR`)."""
-        self.heard = [np.asarray(code, dtype=float).reshape(1, EAR.width), self.gene["ear_hold"]]
+    def hear(self, code: np.ndarray) -> bool:
+        """An utterance reaches the ear: the code the ear gives (`contract.EAR`). Gives whether
+        it was taken up as a word at this hearing."""
+        heard = adapted(code)
+        self.heard = [heard, 0]
         self.room.heard()
+        return self.gene["repertoire"] and self.repertoire.hear(heard)
+
+    @property
+    def listening(self) -> bool:
+        """Whether an utterance is on the ear (its echo apart)."""
+        return self.heard is not None and self.heard[1] < self.gene["ear_hold"]
+
+    def _ear(self) -> np.ndarray:
+        if self.heard is None:
+            return np.zeros((1, EAR.width))
+        code, age = self.heard
+        over = age - self.gene["ear_hold"] + 1
+        return code if over <= 0 else code * (1.0 - over / (self.gene["ear_echo"] + 1.0))
+
+    def _utter(self, observation) -> tuple[np.ndarray | None, str | None]:
+        """What a spoken answer says at this moment, and what it is: "paid", "word", "call",
+        or with the gene `repertoire` off what the brain's records give."""
+        brain = self.brain
+        sound, source = np.zeros(EAR.width), None
+        if brain.bound is not None:
+            sound = np.asarray(brain.say(observation), dtype=float).reshape(-1)
+            source = (list(getattr(brain.bound, "said_from", [])) or [None])[0]
+        if not self.gene["repertoire"]:
+            return (sound.reshape(1, -1), source) if sound.any() else (None, None)
+        if source == "said" and sound.any():
+            return sound.reshape(1, -1), "paid"
+        word = self.repertoire.of(sound) if source == "heard" else None
+        if word is None and self.rng.random() < self.gene["recite"]:
+            word = self.repertoire.draw()
+        if word is not None:
+            return word.reshape(1, -1), "word"
+        return self.call.copy(), "call"
 
     # -- the senses the mind fills
 
@@ -119,19 +184,18 @@ class Mind:
             if thing["distance"] < nearest[k]:
                 nearest[k] = thing["distance"]
                 ring[k, :RING_BEARING] = around(thing["bearing"], RING_BEARING)
-                ring[k, RING_BEARING:RING_BEARING + RING_NEAR] = along(
-                    np.exp(-thing["distance"]), RING_NEAR)
+                ring[k, RING_BEARING:RING_BEARING + RING_NEAR] = near(thing["distance"])
                 ring[k, -1] = float(thing["seen"])
         return ring.reshape(1, -1)
 
     def _gaze_tuned(self, thing, focused: bool, head: float) -> np.ndarray:
         gaze = np.zeros((1, TUNED["gaze"]))
-        gaze[0, 15:18] = along(head, 3, -1.31, 1.31)
+        gaze[0, 20:23] = along(head, 3, -1.31, 1.31)
         if thing is not None:
             gaze[0, :12] = around(thing["bearing"], 12)
-            gaze[0, 12:15] = along(np.exp(-thing["distance"]), 3)
-            gaze[0, 18] = float(focused)
-            gaze[0, 19] = float(thing["seen"])
+            gaze[0, 12:20] = near(thing["distance"], 8)
+            gaze[0, 23] = float(focused)
+            gaze[0, 24] = float(thing["seen"])
         return gaze
 
     def _attended(self, things: list, head: float) -> tuple[dict | None, bool]:
@@ -204,7 +268,7 @@ class Mind:
             "touch": sensed.touch[None],
             "body": (body_tuned(sensed.body) if self.tuned else sensed.body)[None],
             "needs": sensed.needs[None], "since": sensed.since[None],
-            "ear": np.zeros((1, EAR.width)) if self.heard is None else self.heard[0],
+            "ear": self._ear(),
         }
         if self.saying is not None:
             observation["voice"] = self.saying
@@ -214,40 +278,47 @@ class Mind:
         rest = True if asleep and self.asleep_for % self.gene["rest_every"] == 1 else None
         self.now = (observation, pay, total, rest, thing, at, heading)
 
-    def decide(self, mode: str = "alone", shown=None, weight: float = 1.0) -> np.ndarray:
+    def row(self) -> np.ndarray:
+        """The brain's whole observation of the moment `sense` made (`rows.whole`)."""
+        return whole(self.brain, self.now[0])
+
+    def decide(self, mode: str = "alone", shown=None) -> np.ndarray:
         """The second half: the brain lives the moment. `mode` is "alone" (the brain acts and
-        learns from its pay), "watched" (the same, and the moment's lesson is `shown`, one
-        answer a slot) or "shown" (`shown` moves the body and is the moment's lesson, at the
-        weight `weight`; -1 leaves a slot to the brain)."""
+        learns from its pay), "free" (it acts as it would alone and learns nothing) or "led"
+        (`shown`, one answer a slot, moves the body; -1 leaves a slot to the brain). No mode
+        teaches: lessons are given in the classroom, from the rows of many lives. `self.own`
+        holds the brain's own answers, which a led body does not take."""
         brain, room = self.brain, self.room
         observation, pay, total, rest, thing, at, heading = self.now
-        if mode == "shown":
-            labels = np.asarray(shown, dtype=int).reshape(1, len(SLOTS))
-            if self.pending:
+        if mode == "alone":
+            own = brain.live(observation, reward=[total] if self.pending else None, rest=rest)
+            self.pending = True
+        elif mode in ("free", "led"):
+            if self.pending:   # the outcome of its last act alone
                 brain.learn([total], [False], observation)
                 self.pending = False
-            if (labels >= 0).any():
-                brain.lesson(observation, labels, weights=[float(weight)])
-            own = np.asarray(brain.act(observation, greedy=True)).reshape(-1)
-            answers = np.where(labels[0] >= 0, labels[0], own)
-        elif mode == "watched":   # the outcome of its last act, the lesson, then its own act
-            labels = np.asarray(shown, dtype=int).reshape(1, len(SLOTS))
-            answers = np.asarray(brain.step(observation, reward=[total] if self.pending else None,
-                                            teacher=labels, rest=rest)).reshape(-1)
-            self.pending = True
+            own = brain.act(observation, greedy=mode == "led")
         else:
-            answers = np.asarray(brain.live(observation, reward=[total] if self.pending else None,
-                                            rest=rest)).reshape(-1)
-            self.pending = True
-        said = None
-        if int(answers[SLOT["voice"]]) == ANSWER["voice"]["speak"]:
-            code = np.asarray(brain.say(observation), dtype=float).reshape(1, EAR.width)
-            if code.any():
-                said = code
-        self.saying = said
+            raise ValueError(f"no mode {mode!r}")
+        own = self.own = np.asarray(own).reshape(-1)
+        answers = own
+        if mode == "led":
+            labels = np.asarray(shown, dtype=int).reshape(len(SLOTS))
+            answers = np.where(labels >= 0, labels, own)
+        self.said = None
+        if self.uttering > 0:
+            self.uttering -= 1
+            if self.uttering == 0:
+                self.saying, self.quiet = None, self.gene["voice_gap"]
+        elif self.quiet > 0:
+            self.quiet -= 1
+        elif int(answers[SLOT["voice"]]) == ANSWER["voice"]["speak"]:
+            code, what = self._utter(observation)
+            if code is not None:
+                self.saying, self.uttering, self.said = code, self.gene["voice_hold"], what
         if self.heard is not None:
-            self.heard[1] -= 1
-            if self.heard[1] <= 0:
+            self.heard[1] += 1
+            if self.heard[1] >= self.gene["ear_hold"] + self.gene["ear_echo"]:
                 self.heard = None
         room.act(answers)
         focus = brain.focus
@@ -257,7 +328,7 @@ class Mind:
                                                  "salience": float(focus.salience)},
             "attended": None if thing is None else int(thing["kind"]),
             "pay": pay, "total": total, "answers": answers.tolist(),
-            "said": None if said is None else list(getattr(brain.bound, "said_from", [])),
+            "said": self.said,
             "resting": bool(rest), "mode": mode, "at": at, "heading": heading,
         }
         self.moments += 1
@@ -266,3 +337,4 @@ class Mind:
 
 def spec_check() -> None:
     assert sum(SENSES.values()) == int(SPEC["own_inputs"])
+    assert sum(TUNED.values()) == int(SPEC["brain_senses"]["own_inputs"])

@@ -21,6 +21,30 @@ KIND = {name: k for k, name in enumerate(KINDS)}
 READINGS = list(SPEC["look"]["readings"])
 LOOK = Things({name: (0.0, 1.0) for name in READINGS}, per=int(SPEC["look"]["cells"]))
 EAR = Ear(frames=16, bands=13)
+WORDS = HERE / "words"      # codes of made-up words as the page's ear hears them (voice/)
+EAR_TILT = np.array(SPEC["mind"]["ear"]["tilt"], dtype=float)    # a level a band, laid on a sounded code
+EAR_DEPTH = float(SPEC["mind"]["ear"]["depth"])                  # the length of a word's own part
+
+
+def adapted(code) -> np.ndarray:
+    """A code of the ear as the brain takes it, `(1, width)`: each band's mean over the
+    utterance's frames taken out, at unit length. A voice and a microphone lay a level a band
+    on every word alike; with it gone two words lie apart and one word said through two
+    microphones reads alike. Silence reads zeros."""
+    x = np.asarray(code, dtype=float).reshape(EAR.frames, EAR.bands)
+    x = x - x.mean(axis=0, keepdims=True)
+    norm = float(np.linalg.norm(x))
+    return (x / norm if norm > 1e-9 else np.zeros_like(x)).reshape(1, EAR.width)
+
+
+def sounded(code) -> np.ndarray:
+    """A code the brain gives as the voice takes it, `(1, width)`: `adapted` undone up to the
+    level a band, which is the voice's own."""
+    x = np.asarray(code, dtype=float).reshape(EAR.frames, EAR.bands)
+    norm = float(np.linalg.norm(x))
+    if norm < 1e-9:
+        return np.zeros((1, EAR.width))
+    return (EAR_TILT[None, :] + EAR_DEPTH * x / norm).reshape(1, EAR.width)
 FLOOR = tuple(float(v) for v in SPEC["room"]["floor"])
 PLANE = tuple(float(v) for v in SPEC["room"]["map_plane"])
 CELLS = tuple(int(v) for v in SPEC["room"]["map_cells"])
@@ -91,11 +115,11 @@ def wrap(angle: float) -> float:
 # -- the senses as the brain takes them ("tuned"): every reading on tuned cells, the ring by
 # -- kind. `SENSES` above is the plain coding, the room's own readings side by side.
 
-RING_BEARING, RING_NEAR = 12, 3
+RING_BEARING, RING_NEAR = 12, 8
 RING_PER_KIND = RING_BEARING + RING_NEAR + 1
-TUNED = {"ring": len(KINDS) * RING_PER_KIND, "eyes": SENSES["eyes"], "gaze": 20, "rays": 48,
-         "touch": SENSES["touch"], "body": 42, "needs": SENSES["needs"],
-         "since": SENSES["since"], "ear": SENSES["ear"]}
+TUNED = {name: int(SPEC["brain_senses"][name]["width"]) for name in ORDER}
+assert TUNED["ring"] == len(KINDS) * RING_PER_KIND
+assert sum(TUNED.values()) == int(SPEC["brain_senses"]["own_inputs"])
 
 
 def around(angle: float, cells: int) -> np.ndarray:
@@ -111,6 +135,14 @@ def along(value: float, cells: int, low: float = 0.0, high: float = 1.0) -> np.n
     return np.exp(-0.5 * ((float(np.clip(value, low, high)) - centres) / (centres[1] - centres[0])) ** 2)
 
 
+def near(distance: float, cells: int = RING_NEAR) -> np.ndarray:
+    """A distance on `cells` bell-shaped fields, each 1.68 times the last from 6 cm (6, 10, 17,
+    29, 48, 81, 137 and 230 cm for eight): what lies within reach and what lies a step away
+    fall on different fields."""
+    octaves = np.log2(max(float(distance), 0.06) / 0.06)
+    return along(octaves, cells, 0.0, 0.75 * (cells - 1))
+
+
 def body_tuned(body: np.ndarray) -> np.ndarray:
     """The room's 16 body readings on tuned cells (42)."""
     heading = float(np.arctan2(body[9] - 0.5, body[10] - 0.5))
@@ -124,3 +156,12 @@ def body_tuned(body: np.ndarray) -> np.ndarray:
 
 def rays_tuned(rays: np.ndarray) -> np.ndarray:
     return np.concatenate([along(v, 3) for v in rays])
+
+
+def made_up(rng: np.random.Generator, bands: int = 13, frames: int = 24) -> np.ndarray:
+    """A made-up sound: a smooth pattern of `bands` bands over `frames` frames."""
+    rough = rng.normal(size=(6, bands))
+    at = np.linspace(0.0, 5.0, frames)
+    low = np.floor(at).astype(int).clip(0, 4)
+    w = (at - low)[:, None]
+    return 3.0 * (rough[low] * (1 - w) + rough[low + 1] * w)

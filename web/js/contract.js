@@ -1,4 +1,4 @@
-// The page's reading of spec/interface.json, version 1, and of what the room module settles beside it.
+// The page's reading of spec/interface.json, version 2, and of what the room module settles beside it.
 //
 // Everything the page takes from the contract is named here once: the room, the kinds, the look of a
 // thing, the events and the messages. Where the page reads a point the contract leaves to the room

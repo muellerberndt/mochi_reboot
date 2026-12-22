@@ -24,7 +24,9 @@ def compose(seed: int = 0, size: str = "standard", coding: str = "tuned", **gene
     surprise, the brain's own surprise and focus, records of bound moments with a voice in the
     ear's format, a recall memory with consolidation at rest, arousal and maturity. `coding`
     is how the senses are given: "tuned" (every reading on tuned cells, the ring by kind) or
-    "plain" (the room's readings side by side, the ring by bearing)."""
+    "plain" (the room's readings side by side, the ring by bearing). A gene given as None
+    leaves that part out. The library's lesson rehearsal is left out: the classroom mixes the
+    rows of many lives in every lesson (`classroom.py`)."""
     home = Map(PLANE, CELLS, units=len(KINDS), values=LOOK.widths, physics=True, surprise=True,
                empty="near")
     widths = {"tuned": TUNED, "plain": SENSES}[coding]
@@ -33,9 +35,9 @@ def compose(seed: int = 0, size: str = "standard", coding: str = "tuned", **gene
     options = dict(
         senses=senses, actions=sum(SLOTS), slots=SLOTS, code=shape["code"],
         cortex_reads="both", modules=shape["modules"], apical=0.1, returns=1.0,
-        teaching="deep", trained=[home], surprise=True, bound=shape["bound"], voice="ear",
-        recall_heads=2, recall_strength=True, recall_importance=True,
-        recall_consolidation=2.0, recall_match=0.75, learning_rehearsal=1.0,
+        teaching="deep", trained=[home], surprise={"hold": 0.95}, bound=shape["bound"],
+        voice="ear", recall_heads=2, recall_strength=True, recall_importance=True,
+        recall_consolidation=2.0, recall_match=0.75,
         arousal={"threshold": 0.0}, temperature=0.1,
         actor_gamma=0.98, actor_entropy=0.02, actor_consolidation=1.0,
         maturity=True, memory_fade=1.2e-4, learning_credit_window=15, seed=seed)

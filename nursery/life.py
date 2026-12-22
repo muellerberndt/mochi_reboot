@@ -1,0 +1,169 @@
+"""One life in the nursery: furnished rooms, a keeper, and a mother who answers every moment.
+
+    python nursery/life.py --out runs/a/life_0 --seed 0 --moments 4000 --lead 1.0
+    python nursery/life.py --out runs/a/life_1 --seed 1 --moments 4000 --lead 0.3 --brain brain.npz
+    python nursery/life.py --out runs/a/wean --seed 2 --moments 20000 --lead 0 --learn --brain brain.npz
+
+The life is cut into stretches of `--stretch` moments. In a share `--lead` of them the mother's
+answers move the body. In the others the young one acts: with `--learn` it learns from its pay
+and its brain is saved at the end (`brain.npz`), without it it acts as it would and learns
+nothing. No moment of a life is a lesson. What the brain was given at each moment is written
+beside the mother's answers (`rows.npz`), and the classroom teaches from the rows of many lives.
+
+The log (`log.jsonl`) holds one line every `--log-every` moments: the pay by part, the meals, the
+needs, how often the brain's own answers were the mother's by the habit she shows (`as_mother`),
+and the pace. With `--tricks` a trainer says a word for each trick and gives a treat when the trick
+follows (`keeper.Trainer`), and one more word it never pays.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+
+import numpy as np
+from cadence import Brain
+
+from compose import compose
+from contract import SLOT
+from flat import Flat
+from contract import KINDS
+from keeper import Keeper, Trainer
+from mind import Mind
+from mother import Mother
+from rows import Recorder
+
+
+def fresh() -> dict:
+    return {"n": 0, "pay": {}, "needs": np.zeros(5), "hungry": 0, "events": {}, "modes": {},
+            "said": {}, "doing": {}, "focus": 0, "speak": 0, "lie": 0}
+
+
+def count(tally, mind, sensed, answers, shown, mode, doing) -> None:
+    tally["n"] += 1
+    for part, value in mind.view["pay"].items():
+        tally["pay"][part] = tally["pay"].get(part, 0.0) + float(value)
+    tally["needs"] += sensed.raw_needs
+    tally["hungry"] += int(sensed.raw_needs[0] > 0.8)
+    for event in sensed.events:
+        tally["events"][event["e"]] = tally["events"].get(event["e"], 0) + 1
+    tally["modes"][mode] = tally["modes"].get(mode, 0) + 1
+    by = tally["doing"].setdefault(doing, [np.zeros(6), 0])
+    by[0] += np.asarray(mind.own) == np.asarray(shown)
+    by[1] += 1
+    if mind.said is not None:
+        tally["said"][mind.said] = tally["said"].get(mind.said, 0) + 1
+    tally["focus"] += int(mind.view["focus"] is not None)
+    tally["speak"] += int(answers[SLOT["voice"]] == 1)
+    tally["lie"] += int(answers[SLOT["lie"]] == 1)
+
+
+def report(tally, t, seconds, keeper, mind) -> dict:
+    n = max(1, tally["n"])
+    return {
+        "t": t, "modes": tally["modes"],
+        "pay": {k: round(v / n, 4) for k, v in tally["pay"].items()},
+        "needs": [round(float(v), 3) for v in tally["needs"] / n],
+        "hungry_share": round(tally["hungry"] / n, 3), "events": tally["events"],
+        "said": tally["said"], "speak": tally["speak"], "lie_share": round(tally["lie"] / n, 3),
+        "focus_share": round(tally["focus"] / n, 3), "named": keeper.named,
+        "keeper": {"answered": keeper.answered, "hand": keeper.shown, "came": keeper.came,
+                   "comforted": keeper.comforted},
+        "words": int(len(mind.repertoire.words())),
+        "as_mother": {doing: [round(float(v), 2) for v in same / max(1, n_)] + [n_]
+                      for doing, (same, n_) in tally["doing"].items()},
+        "ms": round(1e3 * seconds / n, 1),
+    }
+
+
+def life(a) -> None:
+    os.makedirs(a.out, exist_ok=True)
+    if a.brain:
+        brain = Brain.load(a.brain)
+        brain.reset()               # one stream, begun afresh
+    else:
+        brain = compose(a.seed, a.size, a.coding, **json.loads(a.compose))
+    if json.loads(a.retune):
+        brain.retune(**json.loads(a.retune))
+    rng = np.random.default_rng(a.seed)
+    room = Flat(a.seed, day=a.day)
+    room.furnish(a.toys)
+    mind = Mind(brain, room, seed=a.seed, **json.loads(a.genes))
+    mind.move(room)
+    mother = Mother(a.seed, **json.loads(a.mother))
+    keeper = Keeper(room, mind, a.seed, **json.loads(a.keeper))
+    tricks = [t for t in a.tricks.split(",") if t]
+    trainer = None if not tricks else Trainer(
+        room, mind, keeper.words, {**{len(KINDS) + k: t for k, t in enumerate(tricks)},
+                                   len(KINDS) + len(tricks): None}, seed=a.seed)
+    recorder = None if a.no_rows else Recorder()
+    log = open(os.path.join(a.out, "log.jsonl"), "a")
+    tally = fresh()
+    sensed = room.moment()
+    led = True
+    started = time.perf_counter()
+    for t in range(a.moments):
+        if t and t % a.room_every == 0:     # another room; the needs go along
+            room = Flat(a.seed + 1000 * (t // a.room_every), day=a.day)
+            room.furnish(a.toys)
+            room.need = sensed.raw_needs.copy()
+            mind.move(room)
+            keeper.room = room
+            keeper.hand, keeper.coming, keeper.stroking = None, 0, 0
+            if trainer is not None:
+                trainer.room = room
+            sensed = room.moment()
+        if t % a.stretch == 0:
+            led = bool(rng.random() < a.lead)
+        mode = "led" if led else ("alone" if a.learn else "free")
+        mind.sense(sensed)
+        shown = mother.shown(mind, sensed)
+        row = None if recorder is None else mind.row()
+        answers = mind.decide(mode, shown)
+        if recorder is not None:
+            recorder.add(row, shown, mind.own, mother.doing, led)
+        keeper.moment(sensed)
+        if trainer is not None:
+            trainer.moment(sensed)
+        count(tally, mind, sensed, answers, shown, mode, mother.doing)
+        sensed = room.moment()
+        if (t + 1) % a.log_every == 0:
+            line = report(tally, t + 1, time.perf_counter() - started, keeper, mind)
+            if trainer is not None:
+                line["tricks"] = {t: trainer.rates(t, parts=1) for t in tricks}
+            log.write(json.dumps(line) + "\n")
+            log.flush()
+            print(json.dumps(line), flush=True)
+            tally = fresh()
+            started = time.perf_counter()
+    if recorder is not None:
+        recorder.save(os.path.join(a.out, "rows.npz"))
+    if a.learn or a.save:
+        brain.save(os.path.join(a.out, "brain.npz"))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--out", required=True)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--brain", default="", help="a saved brain; without it a brain is composed")
+    p.add_argument("--size", default="standard")
+    p.add_argument("--coding", default="tuned", choices=["tuned", "plain"])
+    p.add_argument("--compose", default="{}", help="genes of the composition, as JSON")
+    p.add_argument("--retune", default="{}", help="settings changed after composing or loading, as JSON")
+    p.add_argument("--genes", default="{}", help="the mind's genes, as JSON")
+    p.add_argument("--mother", default="{}", help="the mother's settings, as JSON")
+    p.add_argument("--keeper", default="{}", help="the keeper's settings, as JSON")
+    p.add_argument("--moments", type=int, default=4000)
+    p.add_argument("--lead", type=float, default=1.0, help="the share of stretches the mother leads")
+    p.add_argument("--stretch", type=int, default=150)
+    p.add_argument("--learn", action="store_true", help="it learns from its pay where it acts")
+    p.add_argument("--save", action="store_true", help="save the brain at the end")
+    p.add_argument("--no-rows", action="store_true")
+    p.add_argument("--day", type=float, default=30.0)
+    p.add_argument("--toys", type=int, default=3)
+    p.add_argument("--room-every", type=int, default=3000)
+    p.add_argument("--tricks", default="", help="tricks a trainer teaches with treats, such as lie,hop")
+    p.add_argument("--log-every", type=int, default=1000)
+    life(p.parse_args())
