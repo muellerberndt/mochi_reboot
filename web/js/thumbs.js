@@ -1,5 +1,5 @@
 // Small pictures drawn from the same meshes the room uses: a toy for the toy box and the thought
-// bubble, a Mochi's portrait for the name plate and the hatching panel. No image file is involved.
+// bubble, a Mochi's portrait for the name plate. No image file is involved.
 
 import * as THREE from '../vendor/three/three.module.js';
 import { NATURAL } from './contract.js';

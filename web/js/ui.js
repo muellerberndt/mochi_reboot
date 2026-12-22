@@ -1,12 +1,11 @@
-// The controls around the room: the treat button, the toy box, the word chips, the small panels.
-// Each function here builds or drives a piece of the page and reports what the player did.
+// The controls around the room: the treat button and the toy box, and the message when the room
+// cannot open. Each function here builds or drives a piece of the page and reports what the player did.
 
 import { TOYBOX, KIND_NAMES, NATURAL, lookFromColour, scaleForNew } from './contract.js';
 import { kindThumb } from './thumbs.js';
-import { mulberry32 } from './look.js';
 
 export const $ = id => document.getElementById(id);
-const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ---------------------------------------------------------------------------------------------------
 // the treat button
@@ -43,8 +42,6 @@ export function flyTreat(button, target, calm) {
 // ---------------------------------------------------------------------------------------------------
 // the toy box
 
-const SHORT = { mouse: 'Mouse', lever: 'Lever' };          // labels that fit a small tile; the full name is the tooltip
-
 const SWATCHES = [
   { h: 350, s: 0.72, l: 0.64 }, { h: 22, s: 0.8, l: 0.64 }, { h: 44, s: 0.85, l: 0.62 }, { h: 95, s: 0.5, l: 0.6 },
   { h: 160, s: 0.5, l: 0.58 }, { h: 198, s: 0.65, l: 0.62 }, { h: 228, s: 0.6, l: 0.68 }, { h: 268, s: 0.55, l: 0.7 },
@@ -62,7 +59,7 @@ export function buildToyBox({ list, swatches, sizes, onPick }) {
   const draw = () => {
     for (const button of list.querySelectorAll('.toy')) button.querySelector('img').src = kindThumb(button.dataset.kind, lookOf(button.dataset.kind), 128);
   };
-  list.innerHTML = TOYBOX.map(kind => `<button type="button" class="toy" data-kind="${kind}" title="${KIND_NAMES[kind]}" aria-label="${KIND_NAMES[kind]}"><img alt="" draggable="false"><span>${SHORT[kind] || KIND_NAMES[kind]}</span></button>`).join('');
+  list.innerHTML = TOYBOX.map(kind => `<button type="button" class="toy" data-kind="${kind}" aria-label="${KIND_NAMES[kind]}"><img alt="" draggable="false"></button>`).join('');
   swatches.innerHTML = SWATCHES.map((c, i) => `<button type="button" class="swatch${i ? '' : ' on'}" data-swatch="${i}" style="background:${cssOf(c)}" aria-label="Colour ${i + 1}" aria-pressed="${!i}"></button>`).join('');
   swatches.addEventListener('click', event => {
     const button = event.target.closest('[data-swatch]');
@@ -97,57 +94,9 @@ export function buildToyBox({ list, swatches, sizes, onPick }) {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// word chips
+// the message when the room cannot open
 
-const SYLLABLES = ['mo', 'chi', 'pa', 'lu', 'ki', 'no', 'ta', 'bi', 'ro', 'su', 'me', 'na', 'po', 'li', 'ko', 'wa', 'yu', 'ha', 'ni', 'do', 'ti', 'ru', 'ba', 'fo', 'ze', 'ga'];
-
-/** Six made-up words from a seed: a different set for every pet. */
-export function wordsFromSeed(seed) {
-  const r = mulberry32((seed ^ 0x51ED270B) >>> 0), words = [];
-  while (words.length < 6) {
-    const count = 1 + Math.floor(r() * 2.6);
-    let word = '';
-    for (let i = 0; i < count; i++) word += SYLLABLES[Math.floor(r() * SYLLABLES.length)];
-    if (!words.includes(word)) words.push(word);
-  }
-  return words;
-}
-
-/** The row of chips. `onSay(word, chip)` on a press, `onAdd(word)` when the player writes a new one. */
-export function buildChips(row, words, { onSay, onAdd, limit = 12 }) {
-  const draw = () => {
-    row.innerHTML = '<span class="chip-label">Say</span>' + words.map(word => `<button type="button" class="chip" data-word="${escapeHtml(word)}">${escapeHtml(word)}</button>`).join('')
-      + (words.length < limit ? '<button type="button" class="chip add" data-add="1" aria-label="Add a word of your own" title="Add a word of your own">+ word</button>' : '');
-  };
-  row.onclick = event => {
-    const chip = event.target.closest('.chip');
-    if (!chip) return;
-    if (chip.dataset.add) {
-      const field = document.createElement('input');
-      field.className = 'chip-input'; field.maxLength = 12; field.placeholder = 'a word'; field.setAttribute('aria-label', 'A word of your own');
-      chip.replaceWith(field);
-      field.focus();
-      const done = keep => {
-        const word = field.value.trim().toLowerCase().replace(/\s+/g, ' ');
-        if (keep && word && !words.includes(word)) { words.push(word); onAdd(word); }
-        draw();
-      };
-      field.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); });
-      field.addEventListener('blur', () => done(true));
-      return;
-    }
-    chip.classList.add('said'); setTimeout(() => chip.classList.remove('said'), 260);
-    onSay(chip.dataset.word, chip);
-    chip.blur();
-  };
-  draw();
-  return { draw, enable(on) { for (const chip of row.querySelectorAll('.chip')) chip.disabled = !on; } };
-}
-
-// ---------------------------------------------------------------------------------------------------
-// panels
-
-/** The message when the simulation cannot run: {title, lines, detail}. */
+/** {title, lines, detail}. A line "Missing: <file>" becomes a list item with the file's name. */
 export function showTrouble(report, fixtureHint) {
   $('trouble-title').textContent = report.title || 'Something stopped';
   const lines = (report.lines || []).map(line => {
@@ -166,43 +115,6 @@ export function showTrouble(report, fixtureHint) {
   if (fixtureHint) html.push('<p>The drawing code has a test stream of its own: <a href="?fixture=1">open the renderer fixture</a>.</p>');
   $('trouble-body').innerHTML = html.join('');
   $('trouble-detail').textContent = report.detail || '';
-  $('hatch').hidden = true;
   $('trouble').hidden = false;
   $('veil').hidden = false;
-}
-
-/** The first-run panel. Resolves with the name the player gives. */
-export function showHatch(portraitUrl, words) {
-  return new Promise(resolve => {
-    $('hatch-portrait').src = portraitUrl;
-    $('hatch-words').textContent = words;
-    $('trouble').hidden = true;
-    $('hatch').hidden = false;
-    $('veil').hidden = false;
-    const field = $('hatch-name');
-    setTimeout(() => { field.focus(); field.select(); }, 50);
-    const go = () => {
-      $('hatch-go').removeEventListener('click', go);
-      field.removeEventListener('keydown', key);
-      $('hatch').hidden = true; $('veil').hidden = true;
-      resolve((field.value || '').trim().slice(0, 24) || 'Mochi');
-    };
-    const key = event => { event.stopPropagation(); if (event.key === 'Enter') go(); };
-    $('hatch-go').addEventListener('click', go);
-    field.addEventListener('keydown', key);
-  });
-}
-
-const when = at => new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-export function drawSnapshots(list, snapshots, onOpen) {
-  list.innerHTML = snapshots.length
-    ? snapshots.map(s => `<li><span>Day ${s.day}, ${escapeHtml(when(s.at))}${s.label ? `, ${escapeHtml(s.label)}` : ''}</span><button type="button" data-key="${s.key}">Go back to it</button></li>`).join('')
-    : '<li><span>No saved day so far. The page keeps the last five.</span></li>';
-  list.onclick = event => { const button = event.target.closest('[data-key]'); if (button) onOpen(Number(button.dataset.key)); };
-}
-
-export function drawDiary(list, diary) {
-  const entries = (diary || []).slice(-30).reverse();
-  list.innerHTML = entries.map(entry => `<li><b>Day ${entry.day}</b> ${escapeHtml(entry.text)}</li>`).join('') || '<li>Nothing written so far.</li>';
 }

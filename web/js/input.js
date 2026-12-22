@@ -1,10 +1,11 @@
-// The player's hands on the room: the pointer becomes player messages.
+// The player's hand on the room: the pointer becomes player messages.
 //
-//   hand tool    moving over the room sends `hand`: held up while it only looks, set down on what is
-//                under it while the button is pressed. Pressing on a toy and dragging sends `move`;
-//                moving slowly over Mochi sends `stroke`; dropping a toy on the bin sends `remove`
-//   light tool   the pointer on the floor sends `light`, and {at: null} when it leaves
+//   the hand     the pointer is the hand at all times. Moving over the room sends `hand`: held up
+//                while it only looks, set down on what is under it while the button is pressed.
+//                Pressing on a toy and dragging sends `move`; moving slowly over Mochi sends `stroke`;
+//                letting a toy go over the toy box sends `remove`
 //   placing      a toy from the toy box follows the pointer and `add` is sent where it is let go
+//   light tool   with ?dev=1: the pointer on the floor sends `light`, and {at: null} when it leaves
 //
 // This file turns input into messages and nothing more: what a hand, a stroke or a moved toy does is
 // the room's business.
@@ -21,8 +22,9 @@ const MOVABLE = kind => kind && kind !== 'hand' && kind !== 'light';
 const round = v => Math.round(v * 1000) / 1000;
 
 export class Input {
-  constructor({ canvas, room, view, sim, bin, onChange }) {
-    Object.assign(this, { canvas, room, view, sim, bin, onChange });
+  /** `box`: the toy box's button, where a carried toy goes back in. `drawer`: the open toy box, which takes it too. */
+  constructor({ canvas, room, view, sim, box, drawer, onChange }) {
+    Object.assign(this, { canvas, room, view, sim, box, drawer, onChange });
     this.tool = 'hand';
     this.pointer = null;              // {x, y, down, type, moved}
     this.drag = null;                 // {id, height, dx, dz, lift}
@@ -73,13 +75,13 @@ export class Input {
       this.drag = { id: hit.thing, height, dx: centre.x - on.x, dz: centre.z - on.z, rest: record.extent[1] / 2, top: record.extent[1], lifted: false };
       try { this.canvas.setPointerCapture(e.pointerId); } catch { /* a pointer that is gone */ }
       this.canvas.classList.add('grabbing');
-      this.bin.hidden = false;
+      this.box.classList.add('taking');
     }
   }
 
   up(e) {
     this.pointer = { x: e.clientX, y: e.clientY, down: false, type: e.pointerType, moved: true };
-    if (this.drag) this.endDrag(this.overBin(e.clientX, e.clientY), e.clientX, e.clientY);
+    if (this.drag) this.endDrag(this.overBox(e.clientX, e.clientY), e.clientX, e.clientY);
     if (e.pointerType !== 'mouse') this.leave(e);
   }
 
@@ -91,10 +93,11 @@ export class Input {
     if (this.placing && this.placing.preview) this.placing.preview.visible = false;
   }
 
-  overBin(x, y) {
-    if (this.bin.hidden) return false;
-    const r = this.bin.getBoundingClientRect();
-    return x >= r.left - 14 && x <= r.right + 14 && y >= r.top - 14 && y <= r.bottom + 14;
+  /** Is a point of the page over the toy box: its button, or the box itself while it is open? */
+  overBox(x, y) {
+    if (!this.drag) return false;
+    const inside = (el, reach) => { const r = el.getBoundingClientRect(); return x >= r.left - reach && x <= r.right + reach && y >= r.top - reach && y <= r.bottom + reach; };
+    return inside(this.box, 14) || (!!this.drawer && !this.drawer.hidden && inside(this.drawer, 0));
   }
 
   endDrag(remove, x, y) {
@@ -102,7 +105,7 @@ export class Input {
     if (!drag) return;
     this.drag = null;
     this.canvas.classList.remove('grabbing');
-    this.bin.hidden = true; this.bin.classList.remove('over');
+    this.box.classList.remove('taking', 'over');
     if (remove) { this.sim.send({ remove: { id: drag.id } }); this.onToyRemoved && this.onToyRemoved(drag.id); return; }
     if (drag.lifted && x != null) {
       const at = this.dragPlace(drag, x, y);
@@ -127,7 +130,7 @@ export class Input {
     if (this.placing) { if (p.moved) this.preview(p.x, p.y); p.moved = false; this.view.localHand = null; return; }
 
     if (this.drag) {
-      this.bin.classList.toggle('over', this.overBin(p.x, p.y));
+      this.box.classList.toggle('over', this.overBox(p.x, p.y));
       if (p.moved) {
         const at = this.dragPlace(this.drag, p.x, p.y);
         if (at) {

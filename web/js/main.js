@@ -1,30 +1,32 @@
-// The page: it draws the room, hands the player's tools to the simulation and keeps the pet stored.
+// The page: Mochi's room filling the screen, the treat button, and two icons for the toy box and the
+// microphone. The pointer is the player's hand. The pet is stored in the browser without a word.
+//
 // Nothing in the page's JavaScript decides what Mochi does. The room and the mind are WebAssembly
 // modules behind sim.js; the page reads scenes and mind views and sends player messages.
 //
-// Address flags: ?fixture=1 (the renderer's test stream), ?seed=N and ?firstrun=1 with it,
-// ?stats=1 (a line of timings).
+// Address flags: ?dev=1 (the panels of dev.js), ?fixture=1 (the renderer's test stream, with ?seed=N
+// and ?hz=N).
 
 import { Room } from './room.js';
 import { View } from './view.js';
-import { Overlays } from './overlays.js';
 import { Input } from './input.js';
 import { sim } from './sim.js';
 import { hooks } from './hooks.js';
 import { loadVoice } from './voice-wasm.js';
 import { Sound, Ear } from './audio.js';
-import { lookFromSeed, freshSeed, describeLook } from './look.js';
-import { portrait } from './thumbs.js';
+import { lookFromSeed, freshSeed } from './look.js';
 import * as storage from './storage.js';
-import { STOCK_COLOUR } from './contract.js';
-import { $, pressTreat, flyTreat, buildToyBox, buildChips, wordsFromSeed, showTrouble, showHatch, drawSnapshots, drawDiary } from './ui.js';
+import { STOCK_COLOUR, EAR_CODE } from './contract.js';
+import { $, pressTreat, flyTreat, buildToyBox, showTrouble } from './ui.js';
 
 const query = new URLSearchParams(location.search);
 const FIXTURE = sim.kind === 'fixture';
+const DEV = query.get('dev') === '1';
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 
-const app = $('app'), canvas = $('room');
-let room, view, overlays, input, toybox, chips;
+const app = $('app'), canvas = $('room'), box = $('toybox-open'), drawer = $('drawer'), mic = $('mic');
+let room, view, input, toybox;
+let dev = null;                                    // the panels of ?dev=1, once dev.js has started
 const sound = new Sound(), ear = new Ear(sound);
 let pet = null, live = false, save = null;
 
@@ -39,29 +41,28 @@ try {
 }
 view = new View(room, $('floaters'), { calm: motion.matches });
 motion.addEventListener('change', () => { view.calm = motion.matches; });
-overlays = new Overlays(view, {
-  needs: $('needs'), needsSection: $('needs-section'), pills: $('pay-pills'), paySection: $('pay-section'), tape: $('tape'),
-  surprise: $('surprise'), toggles: $('toggles'), bubble: $('bubble'),
-});
-view.layers.push(overlays);
-input = new Input({ canvas, room, view, sim, bin: $('bin'), onChange: syncTools });
+input = new Input({ canvas, room, view, sim, box, drawer, onChange() { syncToyBox(); if (dev) dev.changed(); } });
 
-/** Fit the room into the part of the page the controls leave free. */
+const ROOM_SHAPE = 1.58;            // the room's picture, width over height: enough to choose between two places
+const trims = [];                   // (safe, width, height): the panels of ?dev=1 take their part of the page here
+
+/** Fit the room into the page: beside the treat button on a wide page, above it on a tall one. */
 function layout() {
-  const w = app.clientWidth, h = app.clientHeight;
-  const tools = $('tools').getBoundingClientRect(), mind = $('mind').getBoundingClientRect(), treat = $('treat').getBoundingClientRect(), chipRow = $('chips').getBoundingClientRect();
-  let left = tools.right + 8;
-  const right = Math.min(mind.left, treat.left) - 8;
-  // an open toy box stands beside the room where the page is wide enough, and over it on a small screen
-  const drawer = $('drawer').hidden ? null : $('drawer').getBoundingClientRect();
-  const beside = !!drawer && right - (drawer.right + 8) >= 480;
-  if (beside) left = drawer.right + 8;
-  app.dataset.drawer = drawer ? (beside ? 'beside' : 'over') : 'shut';
-  const safe = { left, right: Math.max(left + 120, right), top: 10, bottom: Math.max(140, (chipRow.height ? chipRow.top : h) - 6) };
+  const w = app.clientWidth, h = app.clientHeight, pad = 10;
+  const treat = $('treat'), icons = box.parentElement;             // their places as laid out, whatever a press does to them
+  const beside = { left: pad, top: pad, right: treat.offsetLeft - 8, bottom: h - pad };
+  const above = { left: pad, top: icons.offsetTop + icons.offsetHeight + 6, right: w - pad, bottom: treat.offsetTop - 8 };
+  const size = place => Math.min(place.right - place.left, (place.bottom - place.top) * ROOM_SHAPE);
+  const safe = size(beside) >= size(above) ? beside : above;
+  for (const trim of trims) trim(safe, w, h);
+  safe.right = Math.max(safe.left + 120, safe.right);
+  safe.bottom = Math.max(safe.top + 100, safe.bottom);
+  // the open toy box stands beside the room where the page has the place, and over the room's far corner where it has none
+  const open = drawer.hidden ? null : drawer.getBoundingClientRect();
+  app.dataset.drawer = open ? (open.left >= safe.right - 2 || open.top >= safe.bottom - 2 ? 'beside' : 'over') : 'shut';
   room.resize(w, h, safe, true);
 }
 new ResizeObserver(layout).observe(app);
-new ResizeObserver(layout).observe($('mind'));
 layout();
 
 let before = performance.now();
@@ -79,14 +80,13 @@ requestAnimationFrame(frame);
 
 sim.onScene(scene => {
   view.pushScene(scene);
-  if (!live) { live = true; input.active = true; $('treat').disabled = false; chips && chips.enable(true); document.documentElement.dataset.live = '1'; }
+  if (!live) { live = true; input.active = true; $('treat').disabled = false; document.documentElement.dataset.live = '1'; }
 });
 sim.onMind(mind => {
-  overlays.push(mind);
   if (mind.said && hooks.voice) hooks.voice(mind.said.code, mind.said.source);
 });
 sim.onError(report => {
-  live = false; input.active = false; $('treat').disabled = true; chips && chips.enable(false);
+  live = false; input.active = false; $('treat').disabled = true;
   showTrouble(report, !FIXTURE);
 });
 view.onEvent = event => {
@@ -94,15 +94,11 @@ view.onEvent = event => {
   else if (event.e === 'pressed') sound.clack();
   else if (event.e === 'slept' && save) save('sleep');
 };
-if (query.get('stats') === '1') {
-  const line = $('stats'), seen = {};
-  line.hidden = false;
-  sim.onStats(stats => {
-    seen[stats.who] = stats;
-    const w = seen.world, m = seen.mind;
-    line.textContent = `${w ? `room ${w.steps} steps/s, ${w.stepMs.toFixed(2)} ms a step, ${w.missed} moments the mind missed` : ''}${m ? `   mind ${m.moments} moments/s, ${m.momentMs.toFixed(1)} ms a moment` : ''}`;
-  });
-}
+
+// Sound starts with the first press of the pointer or of a key: a browser lets a page play from then on.
+// Every later press wakes it again, should the browser have put it to rest.
+addEventListener('pointerdown', () => sound.wake(), true);
+addEventListener('keydown', () => sound.wake(), true);
 
 // ---------------------------------------------------------------------------------------------------
 // the treat button
@@ -132,33 +128,20 @@ $('treat').addEventListener('click', event => {
 });
 
 // ---------------------------------------------------------------------------------------------------
-// tools, toy box, bin
+// the toy box: toys come out of it into the room, and a toy carried back to it leaves the room
 
-function syncTools() {
-  for (const button of document.querySelectorAll('[data-tool]')) {
-    const on = button.dataset.tool === input.tool && !input.placing;
-    button.classList.toggle('on', on); button.setAttribute('aria-pressed', String(on));
-  }
+function syncToyBox() {
   if (toybox) toybox.arm(input.placing ? input.placing.kind : null);
 }
-$('tools').addEventListener('click', event => {
-  const button = event.target.closest('[data-tool]');
-  if (!button) return;
-  input.cancelPlace();
-  input.setTool(button.dataset.tool);
-  syncTools();
-  if (event.detail) button.blur();
-});
 
 function openDrawer(open) {
-  $('drawer').hidden = !open;
-  $('toybox-open').setAttribute('aria-expanded', String(open));
-  $('toybox-open').classList.toggle('on', open);
-  if (open) { closePopovers(); if (!toybox) makeToyBox(); } else input.cancelPlace();
+  drawer.hidden = !open;
+  box.setAttribute('aria-expanded', String(open));
+  box.classList.toggle('on', open);
+  if (open) { if (dev) dev.closePanels(); if (!toybox) makeToyBox(); } else input.cancelPlace();
   layout();
 }
-$('toybox-open').addEventListener('click', event => { openDrawer($('drawer').hidden); if (event.detail) $('toybox-open').blur(); });
-$('drawer-close').addEventListener('click', () => openDrawer(false));
+box.addEventListener('click', event => { openDrawer(drawer.hidden); if (event.detail) box.blur(); });
 
 function makeToyBox() {
   toybox = buildToyBox({
@@ -181,12 +164,9 @@ function dragFromBox(kind, down) {
   document.body.appendChild(ghost);
   const x0 = down.clientX, y0 = down.clientY;
   let dragged = false;
-  const overRoom = (x, y) => {
-    const under = document.elementFromPoint(x, y);
-    return under === canvas;
-  };
+  const overRoom = (x, y) => document.elementFromPoint(x, y) === canvas;
   const move = event => {
-    if (!dragged && Math.hypot(event.clientX - x0, event.clientY - y0) > 8) { dragged = true; $('drawer').classList.toggle('giving', app.dataset.drawer === 'over'); }   // where the toy box lies over the room, the floor under it is free to drop on
+    if (!dragged && Math.hypot(event.clientX - x0, event.clientY - y0) > 8) { dragged = true; drawer.classList.toggle('giving', app.dataset.drawer === 'over'); }   // where the toy box lies over the room, the floor under it is free to drop on
     ghost.style.left = `${event.clientX}px`; ghost.style.top = `${event.clientY}px`;
     const inRoom = dragged && overRoom(event.clientX, event.clientY) && !!input.preview(event.clientX, event.clientY);
     ghost.style.visibility = inRoom || !dragged ? 'hidden' : 'visible';
@@ -195,80 +175,52 @@ function dragFromBox(kind, down) {
   const up = event => {
     window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
     ghost.remove();
-    $('drawer').classList.remove('giving');
+    const inRoom = dragged && event.type === 'pointerup' && overRoom(event.clientX, event.clientY);   // asked while the toy box gives way
+    drawer.classList.remove('giving');
     if (!dragged) return;                                  // a tap: the toy stays armed for a tap on the floor
-    if (event.type === 'pointerup' && overRoom(event.clientX, event.clientY) && input.place(event.clientX, event.clientY)) return;
+    if (inRoom && input.place(event.clientX, event.clientY)) return;
     input.cancelPlace();
   };
   window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
 }
-input.onToyPlaced = () => sound.pop(true);
+input.onToyPlaced = () => {
+  sound.pop(true);
+  if (app.dataset.drawer === 'over') openDrawer(false);    // the room comes back into full view
+};
 input.onToyRemoved = () => sound.pop(false);
 
 // ---------------------------------------------------------------------------------------------------
-// voice: the microphone and the word chips both end in a `heard` message
+// the microphone: every utterance ends in a `heard` message. Its icon is the whole of it: off, live,
+// or none to be had (no microphone, no leave to use it, or no ear on this page).
 
 function heard(code) {
-  if (!code || code.length !== 208) return;
+  if (!code || code.length !== EAR_CODE) return;
   sim.send({ heard: { code: Array.from(code) } });
 }
+function micState(state) {
+  mic.dataset.state = state;
+  mic.setAttribute('aria-pressed', String(state === 'live'));
+  if (state !== 'live') mic.style.removeProperty('--level');
+}
 hooks.onUtterance = async (pcm, sampleRate) => {
-  const button = $('mic');
-  button.classList.remove('heard'); void button.offsetWidth; button.classList.add('heard');
+  mic.classList.remove('heard'); void mic.offsetWidth; mic.classList.add('heard');
   if (hooks.utteranceCode) heard(await hooks.utteranceCode(pcm, sampleRate));
 };
 ear.onUtterance = (pcm, sampleRate) => hooks.onUtterance && hooks.onUtterance(pcm, sampleRate);
-ear.onLevel = level => $('mic').style.setProperty('--level', String(Math.min(1, level * 9)));
-
-function closePopovers() {
-  $('mic-panel').hidden = true; $('menu').hidden = true;
-  $('menu-open').setAttribute('aria-expanded', 'false');
-}
-function micNote() {
-  $('mic-note').textContent = hooks.utteranceCode ? '' : 'This page has no ear module, so your voice does not reach Mochi here. The word chips work.';
-}
-$('mic').addEventListener('click', event => {
-  if (event.detail) $('mic').blur();
-  if (ear.on) {
-    ear.stop();
-    $('mic').classList.remove('live'); $('mic').setAttribute('aria-pressed', 'false'); $('mic').style.removeProperty('--level');
-    return;
-  }
-  const open = $('mic-panel').hidden;
-  closePopovers(); openDrawer(false);
-  $('mic-panel').hidden = !open;
-  if (open) { micNote(); $('mic-panel').style.transform = 'translateY(-50%)'; }
+ear.onLevel = level => mic.style.setProperty('--level', String(Math.min(1, level * 9)));
+let asking = false;                                // true while the browser asks for leave to use the microphone
+mic.addEventListener('click', async event => {
+  if (event.detail) mic.blur();
+  if (asking) return;
+  if (ear.on) { ear.stop(); micState('off'); return; }
+  if (!hooks.utteranceCode) { micState('none'); return; }
+  asking = true;
+  try { await ear.start(); micState('live'); } catch { ear.stop(); micState('none'); } finally { asking = false; }
 });
-$('mic-cancel').addEventListener('click', closePopovers);
-$('mic-on').addEventListener('click', async () => {
-  try {
-    await ear.start();
-    $('mic').classList.add('live'); $('mic').setAttribute('aria-pressed', 'true');
-    closePopovers();
-  } catch (error) {
-    $('mic-note').textContent = error && error.name === 'NotAllowedError' ? 'The browser did not allow the microphone. The word chips work without it.' : `The microphone did not start: ${error.message || error}`;
-  }
-});
-$('sound').addEventListener('click', event => {
-  sound.muted = !sound.muted;
-  $('sound').setAttribute('aria-pressed', String(!sound.muted));
-  $('sound').querySelector('.waves').style.display = sound.muted ? 'none' : '';
-  if (event.detail) $('sound').blur();
-});
-
-function makeChips() {
-  chips = buildChips($('chips'), pet.words, {
-    async onSay(word) {
-      if (hooks.wordSound) sound.play(hooks.wordSound(word), hooks.soundRate); else sound.word(word);
-      heard(await hooks.wordCode(word));
-    },
-    onAdd() { if (save) save('word'); },
-  });
-  chips.enable(live);
-}
+if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) micState('none');
 
 // ---------------------------------------------------------------------------------------------------
-// keys
+// keys: the space bar gives a treat, Escape puts the toy box away
 
 window.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -279,43 +231,11 @@ window.addEventListener('keydown', event => {
     event.preventDefault();
     keyedAt = performance.now();
     if (!event.repeat) giveTreat();
-  } else if (event.key === 'Escape') { input.cancelPlace(); closePopovers(); openDrawer(false); }
-  else if (event.key === 'h' || event.key === 'H') { input.cancelPlace(); input.setTool('hand'); syncTools(); }
-  else if (event.key === 'l' || event.key === 'L') { input.cancelPlace(); input.setTool('light'); syncTools(); }
-  else if (event.key === 't' || event.key === 'T') openDrawer($('drawer').hidden);
-  else if (event.key === 'z' || event.key === 'Z') lookCloser(room.zoomGoal > 1.05 ? 1 : CLOSER);
+  } else if (event.key === 'Escape') { input.cancelPlace(); if (!drawer.hidden) openDrawer(false); }
 });
 
-// the closer look: the same angle, the picture larger around Mochi
-const CLOSER = 1.9;
-function lookCloser(zoom) {
-  const on = room.closer(zoom) > 1.05;
-  $('closer').classList.toggle('on', on); $('closer').setAttribute('aria-pressed', String(on));
-}
-$('closer').addEventListener('click', () => lookCloser(room.zoomGoal > 1.05 ? 1 : CLOSER));
-canvas.addEventListener('wheel', event => {
-  event.preventDefault();
-  const step = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
-  lookCloser(room.zoomGoal * Math.exp(-Math.max(-120, Math.min(120, step)) * 0.0022));
-}, { passive: false });
-function foldMind(folded) {
-  $('mind').classList.toggle('folded', folded);
-  $('mind-fold').setAttribute('aria-expanded', String(!folded));
-  $('mind-fold').style.transform = folded ? 'rotate(180deg)' : '';
-}
-$('mind-fold').addEventListener('click', () => foldMind(!$('mind').classList.contains('folded')));
-if (matchMedia('(max-height: 420px)').matches) foldMind(true);        // a phone on its side: the room comes first
-
 // ---------------------------------------------------------------------------------------------------
-// the pet: storage, the keepsake file, saved days
-
-function showPlate() {
-  $('pet-name').textContent = pet.name;
-  $('pet-day').textContent = `Day ${pet.day || 1}`;
-  $('portrait').src = portrait(pet.look, 128);
-  $('plate').hidden = false;
-  document.title = `${pet.name} \u00b7 Mochi`;
-}
+// the pet: kept in the browser's storage, saved as the life goes on
 
 async function collect() {
   if (!pet || FIXTURE || !live) return null;
@@ -325,72 +245,13 @@ async function collect() {
   return pet;
 }
 
-async function refreshMenu() {
-  drawDiary($('diary'), pet ? pet.diary : []);
-  drawSnapshots($('snaps'), FIXTURE ? [] : await storage.listSnapshots(), async key => {
-    if (!confirm('Go back to this saved day? Today is kept as a saved day first.')) return;
-    const current = await collect();
-    if (current) await storage.snapshot(current, 'before going back');
-    const old = await storage.loadSnapshot(key);
-    if (old) { await storage.savePet(old); location.reload(); }
-  });
-}
-const note = text => { $('menu-note').textContent = text; };
-$('menu-open').addEventListener('click', event => {
-  const open = $('menu').hidden;
-  closePopovers(); openDrawer(false);
-  $('menu').hidden = !open;
-  $('menu-open').setAttribute('aria-expanded', String(open));
-  if (open) { note(FIXTURE ? 'The renderer fixture stores nothing.' : ''); refreshMenu(); }
-  if (event.detail) $('menu-open').blur();
-});
-$('export').addEventListener('click', async () => {
-  if (!pet || FIXTURE) return;
-  await collect();
-  storage.downloadPet(pet);
-  note('Saved as a file.');
-});
-$('snapshot').addEventListener('click', async () => {
-  if (!pet || FIXTURE) return;
-  const current = await collect();
-  if (current) await storage.savePet(current);
-  await storage.snapshot(current || pet, 'kept by hand');
-  note('Kept.');
-  refreshMenu();
-});
-$('import').addEventListener('click', () => $('import-file').click());
-$('import-file').addEventListener('change', async event => {
-  const file = event.target.files[0];
-  event.target.value = '';
-  if (!file || FIXTURE) return;
-  try {
-    const opened = await storage.blobToPet(file);
-    if (pet && !confirm(`Open ${opened.name}? ${pet.name} is kept as a saved day first.`)) return;
-    if (pet) { const current = await collect(); await storage.snapshot(current || pet, 'before opening a file'); }
-    await storage.savePet(opened);
-    location.reload();
-  } catch (error) { note(error.message || String(error)); }
-});
-
-// ---------------------------------------------------------------------------------------------------
-// start
-
-async function hatch(seed, store) {
-  const look = lookFromSeed(seed);
-  const name = await showHatch(portrait(look, 384), describeLook(look).text);
-  const fresh = storage.newPet(seed, look, name);
-  fresh.words = wordsFromSeed(seed);
-  if (store) await storage.savePet(fresh);
-  return fresh;
-}
-
 /** The ear and the voice, where the page has the module: it takes the places of the stand-ins. */
 async function plugVoice() {
   let voice = null;
   try { voice = await loadVoice(); } catch (error) { console.warn(String(error && error.message || error)); }
   if (!voice) return;
   const mine = voice.voiceOf(pet.seed);
-  let spoken = { word: null, samples: null };                  // a chip's sound is made once and both played and heard
+  let spoken = { word: null, samples: null };                  // a word's sound is made once and both played and heard
   const speak = word => { if (spoken.word !== word) spoken = { word, samples: voice.speak(word) }; return spoken.samples; };
   hooks.soundRate = voice.rate;
   hooks.wordSound = speak;
@@ -408,32 +269,47 @@ async function plugVoice() {
   window.mochi.voice = voice;
 }
 
+// ---------------------------------------------------------------------------------------------------
+// start
+
 async function boot() {
   if (FIXTURE) {
     $('fixture-label').hidden = false;
     const seed = (parseInt(query.get('seed') || '1', 10) || 1) >>> 0;
-    if (query.get('firstrun') === '1') pet = await hatch(seed, false);
-    else { pet = storage.newPet(seed, lookFromSeed(seed), 'Fixture'); pet.words = wordsFromSeed(seed); }
+    pet = storage.newPet(seed, lookFromSeed(seed), 'Fixture');
   } else {
     const ready = await sim.check();
     if (!ready.ok) { showTrouble(ready, true); return; }
     pet = await storage.loadPet();
-    if (!pet) pet = await hatch(freshSeed(), true);
-    else if (storage.openDay(pet)) {
+    if (!pet) {                                                // a new Mochi simply is in the room
+      const seed = freshSeed();
+      pet = storage.newPet(seed, lookFromSeed(seed));
+      await storage.savePet(pet);
+    } else if (storage.openDay(pet)) {
       await storage.snapshot(pet, 'end of the day');           // yesterday, as it was left
       await storage.savePet(pet);
     }
-    if (!pet.words || !pet.words.length) pet.words = wordsFromSeed(pet.seed);
+  }
+  if (DEV) {
+    const module = await import('./dev.js');
+    dev = await module.start({
+      app, canvas, room, view, input, sim, sound, storage, hooks, trims, layout, collect, heard,
+      fixture: FIXTURE,
+      pet: () => pet,
+      saveNow: reason => { if (save) save(reason); },
+      stopSaving: () => { if (save) save.stop(); save = null; },
+      closeDrawer: () => { if (!drawer.hidden) openDrawer(false); },
+      toggleDrawer: () => openDrawer(drawer.hidden),
+    });
   }
   view.setLook(pet.look);
-  showPlate();
-  makeChips();
   layout();
   try {
     await sim.start({ seed: pet.seed, room: pet.room, brain: pet.brain });
   } catch (error) { return; }                                  // sim.onError has put the message on the page
   treatColours();
   if (!FIXTURE) { save = storage.autosave(collect, { every: 30000 }); await plugVoice(); }
+  if (!hooks.utteranceCode && !ear.on) micState('none');       // a page with no ear: the icon says so
 }
 
 window.mochi = { sim, hooks, ear, sound, storage, view, input, get pet() { return pet; } };   // for the modules that plug in, and for the console

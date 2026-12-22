@@ -12,6 +12,7 @@ python3 -m http.server 8000
 ```
 
 - The room: <http://localhost:8000/>
+- The room with the panels for work on Mochi: <http://localhost:8000/?dev=1>
 - The gallery of looks: <http://localhost:8000/gallery.html>
 - The renderer fixture: <http://localhost:8000/?fixture=1>
 
@@ -30,32 +31,35 @@ When a needed file is missing, the page names it and stops there.
 
 The names the page calls inside each module are listed once: at the top of `js/sim-wasm.js` for the room and the mind, and at the top of `js/voice-wasm.js` for the ear and the voice. The same header describes the messages between the page and its two workers. The room runs in one worker at 60 steps a second, the mind in a second worker at 10 moments a second, and the room never waits for the mind.
 
-Without `mochi_voice.wasm` the word chips send a stand-in code that carries no sound, and the microphone reaches nobody. The page says so beside the microphone switch.
+Without `mochi_voice.wasm` the microphone reaches nobody, and its icon shows a stroke through it. The word chips of `?dev=1` send a stand-in code that carries no sound.
 
 ## The controls
 
+The page shows the room, one big button and two small icons, and no text beside them. A new Mochi is in the room at the first visit.
+
 - **Treat**, the big button or the space bar: gives Mochi a treat.
-- **Hand** (H): the pointer is your hand in the room. Drag a toy to carry it. Move slowly over Mochi to stroke.
-- **Light dot** (L): a dot of light on the floor that follows the pointer.
-- **Toy box** (T): pick a colour and a size, then drag a toy into the room, or tap a toy and tap the floor. Drag a toy onto the bin to take it out.
-- **Closer** (Z, or the mouse wheel): a closer look that stays with Mochi. The angle of the camera is fixed.
-- **Voice**: the microphone. It is off until you turn it on, and the sound stays in your browser.
-- **Word chips**: tap a word to say it to Mochi. The last chip adds a word of your own.
-- **Mochi's mind**: the five needs, what each moment paid, and five switches for the marks in the room (beliefs, focus, thoughts, pay, needs).
-- **The name plate**: the keepsake file, the saved days and the diary.
+- **The pointer** is your hand in the room at all times. Drag a toy to carry it. Move slowly over Mochi to stroke.
+- **The toy box**, the first icon: pick a colour and a size, then drag a toy into the room, or tap a toy and tap the floor. To take a toy out of the room, carry it back onto the toy box. Escape puts the toy box away.
+- **The microphone**, the second icon: one press turns it on, the next turns it off. The sound stays in your browser. A stroke through the icon means that the browser gave no microphone or that the page has no ear module.
+
+Sound starts with the first press of the pointer or of a key.
+
+### The panels of `?dev=1`
+
+With `?dev=1` in the address the page adds the panels for work on Mochi: the name plate with the keepsake file, the saved days and the diary; a tool bar with the light dot (L), the closer look (Z, or the mouse wheel) and the switch for the page's sounds; the word chips; the "Mochi's mind" panel with its switches for the marks in the room (believed places, focus, thought bubble, chips of pay); and a line of timings from the two workers. Under the flag H gives the hand back and T opens the toy box.
 
 ## What is stored
 
-One Mochi lives in the browser's own storage (IndexedDB). The page saves every half minute, when Mochi lies down, when the tab is hidden and when you keep a day by hand. It keeps the last five saved days. The keepsake is one `.mochi` file with the look, the room, the brain and the diary. It opens on any device with this page.
+One Mochi lives in the browser's own storage (IndexedDB). The page saves without a word: every half minute, when Mochi lies down and when the tab is hidden. At the first visit of a new day it keeps the day before as a saved day, and it holds the last five. The keepsake is one `.mochi` file with the look, the room, the brain and the diary, and it opens on any device with this page. The keepsake file, the saved days and the diary are reached with `?dev=1`.
 
 The page asks for no files but its own. It loads no fonts and no trackers.
 
 ## Address flags
 
+- `?dev=1` adds the panels described above. It combines with the fixture: `?fixture=1&dev=1`.
 - `?fixture=1` runs the renderer fixture: a canned stream of scenes for work on the drawing code. There is no pet and no brain in it, it stores nothing, and the page labels it for as long as it runs. It loads with this flag only.
 - `?fixture=1&hz=20` sends the fixture's scenes at another rate, to check the blending between scenes.
-- `?fixture=1&seed=7` draws the look of another seed, and `&firstrun=1` shows the hatching panel.
-- `?stats=1` shows the step times of the two workers.
+- `?fixture=1&seed=7` draws the look of another seed.
 - `gallery.html?start=25&n=48&cols=8` chooses the seeds of the gallery, and `&pose=tired`, `lying`, `speak` or `turn` chooses a pose.
 
 ## Where a module plugs in
@@ -75,7 +79,8 @@ The page asks for no files but its own. It loads no fonts and no trackers.
 |---|---|
 | `index.html`, `css/style.css` | the page and its looks |
 | `gallery.html`, `js/gallery.js` | the gallery of looks |
-| `js/main.js` | wires the page together: tools, treat, voice, storage, start |
+| `js/main.js` | wires the page together: treat, toy box, microphone, storage, start |
+| `js/dev.js`, `css/dev.css` | the panels of `?dev=1`, loaded with the flag only: name plate, tool bar, mind panel, word chips, timings |
 | `js/contract.js` | the names and numbers of the contract in `spec/interface.json`, and the frames the room uses |
 | `js/sim.js` | the seam to the simulation: `start`, `send`, `onScene`, `onMind`, `save` |
 | `js/sim-wasm.js` | the two workers, the export names and the messages |
@@ -87,10 +92,10 @@ The page asks for no files but its own. It loads no fonts and no trackers.
 | `js/view.js` | draws scenes, blended between the room's steps |
 | `js/things.js` | a mesh for every kind of thing, built in code |
 | `js/look.js` | a Mochi's look from its seed, its mesh and its poses |
-| `js/thumbs.js` | small pictures of things for the toy box and the thought bubble |
-| `js/input.js` | hand, light dot, carrying and placing toys |
-| `js/overlays.js` | the mind panel and the marks in the room |
-| `js/ui.js` | treat button, toy box, word chips, panels |
+| `js/thumbs.js` | small pictures of things for the toy box, the thought bubble and the name plate |
+| `js/input.js` | the hand, carrying and placing toys, and the light dot of `?dev=1` |
+| `js/overlays.js` | the mind panel and the marks in the room, for `?dev=1` |
+| `js/ui.js` | treat button, toy box, and the message when the room cannot open |
 | `js/audio.js`, `js/ear-worklet.js` | the page's small sounds and the microphone |
 | `js/storage.js` | the stored pet, saved days and the keepsake file |
 | `js/hooks.js` | where a module plugs in |

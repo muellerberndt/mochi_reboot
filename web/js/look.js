@@ -115,7 +115,7 @@ export function lookFromSeed(seed) {
   };
 }
 
-/** A few plain words for a look, for the hatching panel and the gallery. */
+/** A few plain words for a look, for the gallery. */
 export function describeLook(look) {
   const names = [[15, 'rose'], [45, 'peach'], [70, 'butter'], [160, 'mint'], [200, 'aqua'], [250, 'sky'], [290, 'lilac'], [335, 'pink'], [361, 'rose']];
   let tone = names.find(([limit]) => look.coat.h < limit)[1];

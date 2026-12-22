@@ -166,7 +166,7 @@ export function create(emit) {
         done = true;
         const part = who === 'world' ? 'room' : 'mind';
         const report = /^missing/.test(reason) ? missingReport([Object.values(FILES).find(file => file && reason.includes(file)) || FILES[who]], reason)
-          : /^unreadable/.test(reason) ? { title: `Mochi\u2019s ${part} could not be read`, lines: [`What this browser stored of the ${part} does not open in the ${part} module of this page.`, 'Nothing was changed. The menu on the name plate can save Mochi to a file.'], detail: reason }
+          : /^unreadable/.test(reason) ? { title: `Mochi\u2019s ${part} could not be read`, lines: [`What this browser stored of the ${part} does not open in the ${part} module of this page.`, 'Nothing was changed. With ?dev=1 in the address, the name plate can save Mochi to a file.'], detail: reason }
             : { title: 'Mochi\u2019s room cannot open here', lines: [`The ${part} module did not start.`], detail: reason };
         fail(report);
         reject(new Error(reason));

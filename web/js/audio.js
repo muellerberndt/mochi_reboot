@@ -6,10 +6,11 @@ export class Sound {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.wokeAt = -Infinity;           // when a press last woke the sound
     this.onOwnSound = null;            // (seconds): the ear skips the page's own output
   }
 
-  /** Call from a tap or a key: browsers start audio only after one. */
+  /** Call from a press of the pointer or of a key: browsers start audio only after one. */
   wake() {
     if (!this.ctx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -19,14 +20,15 @@ export class Sound {
       this.out.gain.value = 0.9;
       this.out.connect(this.ctx.destination);
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx.state !== 'running') { this.ctx.resume().catch(() => {}); this.wokeAt = performance.now(); }
     return this.ctx;
   }
 
+  /** The context for a sound of `seconds`, or null while the page is silent: before the first press, a sound is left out and never kept for later. */
   ready(seconds) {
-    if (this.muted) return null;
-    const ctx = this.wake();
-    if (!ctx) return null;
+    const ctx = this.ctx;
+    if (this.muted || !ctx) return null;
+    if (ctx.state !== 'running' && performance.now() - this.wokeAt > 400) return null;   // a context a press woke a moment ago is about to run
     if (this.onOwnSound) this.onOwnSound(seconds + 0.12);
     return ctx;
   }

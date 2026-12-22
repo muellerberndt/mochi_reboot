@@ -10,6 +10,7 @@ const AZIMUTH = (13 * Math.PI) / 180;      // the camera stands this far to the 
 const ELEVATION = (29 * Math.PI) / 180;    // and looks down at this angle
 const TARGET = new THREE.Vector3(ROOM.w / 2 - 0.05, 0.3, ROOM.d / 2 - 0.1);
 const EDGE = 36;                            // pixels of page the closer look may show beyond the room
+const LEANS = [[0, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]];   // the camera at rest and at the four ends of its lean toward the pointer
 export const MAX_ZOOM = 2.6;                // the closest look: the picture this many times larger
 
 function canvasTexture(w, h, draw, repeat) {
@@ -117,6 +118,7 @@ export class Room {
     this.floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this.width = 1; this.height = 1; this.distance = 11;
     this.sway = new THREE.Vector2(); this.swayTarget = new THREE.Vector2();
+    this.leaning = matchMedia('(pointer: fine)').matches;          // a mouse leans the camera, and the fit leaves room for the lean
     this.safe = null;
     this.zoom = 1; this.zoomGoal = 1;                              // the closer look: 1 shows the whole room
     this.base = { x: 0, y: 0 };
@@ -295,11 +297,13 @@ export class Room {
     let box = null;
     const v = new THREE.Vector3();
     for (let i = 0; i < 10; i++) {
-      this.place(this.distance);
       box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
-      for (const corner of this.corners) {
-        v.copy(corner).project(cam);
-        box.x0 = Math.min(box.x0, v.x); box.x1 = Math.max(box.x1, v.x); box.y0 = Math.min(box.y0, v.y); box.y1 = Math.max(box.y1, v.y);
+      for (const [leanX, leanY] of this.leaning ? LEANS : LEANS.slice(0, 1)) {     // the room stays inside the free part however far the camera leans
+        this.place(this.distance, leanX, leanY);
+        for (const corner of this.corners) {
+          v.copy(corner).project(cam);
+          box.x0 = Math.min(box.x0, v.x); box.x1 = Math.max(box.x1, v.x); box.y0 = Math.min(box.y0, v.y); box.y1 = Math.max(box.y1, v.y);
+        }
       }
       const need = Math.max((box.x1 - box.x0) / Math.max(0.05, x1 - x0), (box.y1 - box.y0) / Math.max(0.05, y1 - y0));
       if (Math.abs(need - 1) < 0.002) break;
@@ -340,7 +344,10 @@ export class Room {
   }
 
   /** The pointer's place over the page, from -1 to 1 each way: the camera leans a little toward it. */
-  lean(nx, ny) { this.swayTarget.set(Math.max(-1, Math.min(1, nx)), Math.max(-1, Math.min(1, ny))); }
+  lean(nx, ny) {
+    this.swayTarget.set(Math.max(-1, Math.min(1, nx)), Math.max(-1, Math.min(1, ny)));
+    if (!this.leaning) { this.leaning = true; if (this.safe) this.fit(); }       // a mouse on a touch screen's page
+  }
 
   update(dt, calm) {
     this.glide(dt, calm);

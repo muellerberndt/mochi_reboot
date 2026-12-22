@@ -5,6 +5,7 @@
 //   pay       what each moment paid: six pills, a tape of the total, small chips above Mochi
 //   needs     five bars from the scene's needs
 // Each one can be switched off. Nothing here feeds back into the room or the mind.
+// The page shows these with ?dev=1 only: dev.js builds the panel and makes the one Overlays.
 
 import * as THREE from '../vendor/three/three.module.js';
 import { NEEDS, NEED_NAMES, PAYS, PAY_NAMES, kindName, surprisePair } from './contract.js';
