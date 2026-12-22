@@ -179,7 +179,8 @@ class Flat:
         self.head_to = float(np.clip(bearing, -HEAD, HEAD))
 
     def curiosity(self, amount: float) -> None:
-        self.need[2] = max(0.0, self.need[2] - float(amount))
+        """The curiosity pay of a moment: boredom falls by a quarter of it."""
+        self.need[2] = max(0.0, self.need[2] - 0.25 * float(amount))
 
     def heard(self) -> None:
         self.since[1] = 0.0

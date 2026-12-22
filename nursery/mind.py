@@ -6,8 +6,8 @@ The Python here is the reference for the Rust mind the page runs (`mind/`). One 
 2. the map's things, read in the body's frame, fill the sense `ring`;
 3. the brain's focus (drawn by surprise in the library) fills `eyes` and `gaze` and turns the
    head;
-4. the moment's pay is the room's (meal, treat, stroke, sleep, hit) and the curiosity pay,
-   which is the surprise on the map;
+4. the moment's pay is the room's (meal, treat, stroke, sleep, hit) and the curiosity pay:
+   boredom falls with the surprise on the map, and that fall is paid as a meal is by hunger;
 5. the brain lives the moment and answers its six slots.
 
 The ear. Two words as the ear codes them lie close (cosine 0.74 at the median of the word
@@ -48,12 +48,14 @@ from rows import whole
 RULES = SPEC["mind"]
 GENES = {
     "ring": True,          # the map read in the body's frame
-    "curiosity": float(RULES["curiosity"]["gain"]),    # pay for a thing's full surprise on the map
-    "curiosity_cap": float(RULES["curiosity"]["cap"]),  # the most curiosity pays a moment
+    "curiosity": float(RULES["curiosity"]["gain"]),    # curiosity for a thing's full surprise on the map
+    "curiosity_cap": float(RULES["curiosity"]["cap"]),  # the most curiosity of a moment
+    "curiosity_relief": float(RULES["curiosity"]["relief"]),  # the boredom a unit of curiosity takes away
     "ear_hold": int(RULES["ear"]["hold"]),             # moments an utterance stays on the ear
     "ear_echo": int(RULES["ear"]["echo"]),             # moments its echo fades over after that
     "ear_gain": float(RULES["ear"]["gain"]),           # the length of a heard code as the brain takes it
     "word_heat": float(RULES["ear"]["heat"]),          # times the choice's temperature while a word is on the ear
+    "rouse": float(RULES["ear"]["rouse"]),             # the arousal a word on the ear holds the brain at
     "voice_hold": int(RULES["voice"]["hold"]),         # moments an utterance of its own lasts
     "voice_gap": int(RULES["voice"]["gap"]),           # moments of silence after it
     "repertoire": True,    # words are the few heard sounds it took up (`repertoire.py`)
@@ -117,10 +119,15 @@ class Mind:
 
     def _heat(self) -> None:
         """A word on the ear excites it: while the word or the louder half of its echo is on
-        the ear, the brain draws its answers at `word_heat` times its temperature."""
-        heat = self.gene["word_heat"]
-        hot = (heat != 1.0 and self.heard is not None
-               and self.heard[1] < self.gene["ear_hold"] + self.gene["ear_echo"] // 2)
+        the ear, the brain draws its answers at `word_heat` times its temperature, and its
+        arousal is held at `rouse` or more (a brain calm in its routine neither samples nor
+        learns; roused, it does both)."""
+        heat, rouse = self.gene["word_heat"], self.gene["rouse"]
+        on = (self.heard is not None
+              and self.heard[1] < self.gene["ear_hold"] + self.gene["ear_echo"] // 2)
+        if on and rouse > 0.0 and self.brain.arousal is not None:
+            self.brain.arousal.level = max(float(self.brain.arousal.level), rouse)
+        hot = on and heat != 1.0
         if hot != self.hot:
             self.brain.retune(temperature=self.cool * (heat if hot else 1.0))
             self.hot = hot
@@ -279,9 +286,11 @@ class Mind:
             gaze[0, 5] = float(abs(wrap(thing["bearing"] - head)) < 0.15)
             gaze[0, 6] = float(thing["seen"])
             gaze[0, 7] = np.exp(-thing["distance"])
-        curiosity = self._curiosity(things)
-        room.curiosity(curiosity)
-        pay = dict(sensed.pay, curiosity=curiosity)
+        # what is new takes boredom away, and that fall is paid as a meal is by hunger
+        fall = min(float(sensed.raw_needs[2]),
+                   self.gene["curiosity_relief"] * self._curiosity(things))
+        room.curiosity(4.0 * fall)       # the room takes a quarter of the pay from boredom
+        pay = dict(sensed.pay, curiosity=4.0 * fall)
         total = float(sum(pay.values()))
         observation = {
             "ring": self._ring_by_kind(things) if self.tuned else self._ring(things),

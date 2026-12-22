@@ -267,7 +267,7 @@
     },
     "boredom": {
       "rise_per_hour": 2.0,
-      "note": "falls with the curiosity pay of a moment"
+      "note": "falls by the curiosity of a moment, and the fall is paid"
     },
     "loneliness": {
       "rise_per_hour": 1.0,
@@ -284,9 +284,9 @@
     "treat": 2.0,
     "stroke": 0.3,
     "sleep": "4 times the fall of tiredness while lying",
-    "curiosity": "the fall of the map's and the brain's surprise about a thing from one moment to the next, summed over things, at most 0.5 a moment",
+    "curiosity": "4 times the fall of boredom at a moment. Boredom falls by `relief` times the map's surprise about the things it holds (mind.curiosity), as far as there is boredom.",
     "hit": "-2 times the pain a hit adds",
-    "note": "No pay falls with a need alone. A need is a sense, and its fall is paid."
+    "note": "No pay falls with a need alone. A need is a sense, and its fall is paid: a meal by hunger, sleep by tiredness, what is new by boredom. What a need has no room for pays nothing, so no pay can be had without end."
   },
   "scene": {
     "about": "What the room gives the page at every frame, as JSON.",
@@ -334,9 +334,10 @@
         -0.0629
       ],
       "depth": 0.4752,
-      "about": "The brain takes a heard code with each band's mean over the utterance's 16 frames taken out, at unit length. What a voice and a microphone lay on every word alike (a level a band) goes with it, and two words lie apart: on the word table (nursery/words) the takes of one word are alike at a median cosine of 0.89 and two words at 0.19, against 0.97 and 0.74 for the codes as the ear gives them. To sound a code the brain gives, the page gives the voice `tilt` (a level a band, the same in every frame) plus `depth` times the code at unit length. The brain takes the code at the length `gain`. An utterance is on the ear at full strength for `hold` moments; its echo fades in equal steps to zero over `echo` more. A new utterance replaces it. The page keeps the ear shut while Mochi's own voice sounds. While an utterance or the louder half of its echo is on the ear the brain draws its answers at `heat` times the choice's temperature.",
+      "about": "The brain takes a heard code with each band's mean over the utterance's 16 frames taken out, at unit length. What a voice and a microphone lay on every word alike (a level a band) goes with it, and two words lie apart: on the word table (nursery/words) the takes of one word are alike at a median cosine of 0.89 and two words at 0.19, against 0.97 and 0.74 for the codes as the ear gives them. To sound a code the brain gives, the page gives the voice `tilt` (a level a band, the same in every frame) plus `depth` times the code at unit length. The brain takes the code at the length `gain`. An utterance is on the ear at full strength for `hold` moments; its echo fades in equal steps to zero over `echo` more. A new utterance replaces it. The page keeps the ear shut while Mochi's own voice sounds. While an utterance or the louder half of its echo is on the ear the brain draws its answers at `heat` times the choice's temperature. With `rouse` above 0 the brain's arousal is held at `rouse` or more over the same moments, so a brain that is calm in its routine learns from what follows a word.",
       "gain": 1.0,
-      "heat": 1.0
+      "heat": 1.0,
+      "rouse": 0.0
     },
     "voice": {
       "hold": 4,
@@ -358,7 +359,8 @@
     "curiosity": {
       "gain": 0.25,
       "cap": 0.5,
-      "about": "The curiosity pay of a moment: for each thing the map holds, the map's surprise at its cells (cut at 3, over 3), summed, times `gain`, at most `cap`."
+      "relief": 0.2,
+      "about": "The curiosity of a moment: for each thing the map holds, the map's surprise at its cells (cut at 3, over 3), summed, times `gain`, at most `cap`. Boredom falls by `relief` times that, as far as there is boredom, and the moment's curiosity pay is 4 times the fall. The mind tells the room the pay, and the room takes a quarter of it from boredom."
     },
     "sleep": {
       "rest_every": 50,
