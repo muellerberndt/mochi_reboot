@@ -12,11 +12,17 @@ beside the mother's answers (`rows.npz`), and the classroom teaches from the row
 
 Each life has a keeper of its own temper (kind, mixed or rough, `keeper.py`) and begins at a
 trust drawn between 0.05 and 0.95, so the rows of a schooling hold a shy Mochi with a kind
-keeper as well as a trusting one with a rough keeper.
+keeper as well as a trusting one with a rough keeper. With `--start wide`, as a schooling runs
+its lives, the life begins at a drawn mood and drawn needs too, and half of its thousands of
+moments begin so again, at a drawn trust: the rows hold a starving, a worn out and a low Mochi
+finding its way back, which a life that begins well fed seldom comes to, and a shy Mochi late
+in a life, where a calm hand tames it within one visit.
 
 The log (`log.jsonl`) holds one line every `--log-every` moments: the pay by part, the meals, the
 needs, the mood and the trust, how often the brain's own answers were the mother's by the habit
-she shows (`as_mother`), what the keeper did, and the pace. With `--tricks` a trainer says a word for each trick and gives a treat when the trick
+she shows (`as_mother`), what the keeper did, the pace, and the brain's vitals (`vitals.py`: how
+far its synapses moved since the life began, the critic's error, what its rests taught, the answers
+of each slot). With `--tricks` a trainer says a word for each trick and gives a treat when the trick
 follows (`keeper.Trainer`), and one more word it never pays.
 """
 from __future__ import annotations
@@ -37,6 +43,7 @@ from keeper import Keeper, Trainer
 from mind import Mind
 from mother import Mother
 from rows import Recorder
+from vitals import Vitals
 
 
 def fresh() -> dict:
@@ -102,12 +109,23 @@ def life(a) -> None:
     drawn = np.random.default_rng((a.seed, 41))
     temper = str(drawn.choice(["kind", "mixed", "rough"], p=[0.5, 0.3, 0.2]))
     mind.trust = float(drawn.uniform(0.05, 0.95)) if a.trust < 0.0 else a.trust
+
+    def anywhere() -> None:
+        """Any mood, any needs and any trust, as a life can come to hold them."""
+        mind.mood = float(drawn.uniform(0.05, 0.95))
+        room.need[:4] = drawn.uniform(0.0, 1.0, 4) ** 1.5
+        if a.trust < 0.0:
+            mind.trust = float(drawn.uniform(0.05, 0.95))
+
+    if a.start == "wide":
+        anywhere()
     keeper = Keeper(room, mind, a.seed, **{"temper": temper, **json.loads(a.keeper)})
     tricks = [t for t in a.tricks.split(",") if t]
     trainer = None if not tricks else Trainer(
         room, mind, keeper.words, {**{len(KINDS) + k: t for k, t in enumerate(tricks)},
                                    len(KINDS) + len(tricks): None}, seed=a.seed)
     recorder = None if a.no_rows else Recorder()
+    vitals = Vitals(brain)
     log = open(os.path.join(a.out, "log.jsonl"), "a")
     tally = fresh()
     sensed = room.moment()
@@ -125,6 +143,8 @@ def life(a) -> None:
             if trainer is not None:
                 trainer.room = room
             sensed = room.moment()
+        if a.start == "wide" and t and t % 1000 == 0 and drawn.random() < 0.5:
+            anywhere()
         if t % a.stretch == 0:
             led = bool(rng.random() < a.lead)
         mode = "led" if led else ("alone" if a.learn else "free")
@@ -132,6 +152,7 @@ def life(a) -> None:
         shown = mother.shown(mind, sensed)
         row = None if recorder is None else mind.row()
         answers = mind.decide(mode, shown)
+        vitals.moment(answers)
         if recorder is not None:
             recorder.add(row, shown, mind.own, mother.doing, led)
         keeper.moment(sensed)
@@ -141,6 +162,7 @@ def life(a) -> None:
         sensed = room.moment()
         if (t + 1) % a.log_every == 0:
             line = report(tally, t + 1, time.perf_counter() - started, keeper, mind)
+            line["vitals"] = vitals.report()
             if trainer is not None:
                 line["tricks"] = {t: trainer.rates(t, parts=1) for t in tricks}
             log.write(json.dumps(line) + "\n")
@@ -176,6 +198,9 @@ if __name__ == "__main__":
     p.add_argument("--day", type=float, default=30.0)
     p.add_argument("--trust", type=float, default=-1.0,
                    help="the trust the life begins at; under 0 it is drawn from the seed")
+    p.add_argument("--start", default="plain", choices=["plain", "wide"],
+                   help="wide: the life begins at a drawn mood and drawn needs, and half of "
+                        "its thousands of moments begin so again")
     p.add_argument("--toys", type=int, default=3)
     p.add_argument("--room-every", type=int, default=3000)
     p.add_argument("--tricks", default="", help="tricks a trainer teaches with treats, such as lie,hop")

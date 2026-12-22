@@ -10,11 +10,16 @@ while lonely. Its hand does one thing at a time, drawn by its temper:
           the keeper says the toy's word
   chase   the hand rushes at the young one, hits it where it catches it, draws back and
           comes again
+  visit   the hand is in the room as a player's pointer is: it glides to a place by the young
+          one or onto it, rests there, follows when the young one moves on, and strokes a
+          young one that stays under it. A hand of a mixed or a rough keeper comes fast at
+          times, which is a fright where it is seen
   await   the hand shows while the voice asks for a thing that can be carried, or before a
           young one that carries something; it strokes the young one when the thing is let
           go at the hand, and a treat may follow
 
-A kind keeper calls and names, a rough one mostly chases, a mixed one does all three. Its
+A kind keeper visits, calls and names, a rough one mostly chases, a mixed one does all four.
+The hand is in the room for more than half of a life, since a player's pointer is. Its
 voice asks for what the young one knows: a word with a tape (a treat follows when the tape was
 followed), a new word (a treat follows some windows, whatever was done, until the word shows
 acts) and the word of a kind it named (a treat may follow when the thing is reached). The
@@ -60,19 +65,20 @@ class Words:
 
 
 TEMPERS = {        # the chance of each thing the hand does, by the keeper's temper
-    "kind": {"call": 0.5, "name": 0.5, "chase": 0.0},
-    "mixed": {"call": 0.35, "name": 0.35, "chase": 0.3},
-    "rough": {"call": 0.15, "name": 0.15, "chase": 0.7},
+    "kind": {"call": 0.2, "name": 0.2, "visit": 0.6, "chase": 0.0},
+    "mixed": {"call": 0.15, "name": 0.2, "visit": 0.4, "chase": 0.25},
+    "rough": {"call": 0.1, "name": 0.1, "visit": 0.25, "chase": 0.55},
 }
+RUSHES = {"kind": 0.0, "mixed": 0.15, "rough": 0.4}      # the chance a visiting hand comes fast
 GENEROUS = {"kind": 0.8, "mixed": 0.5, "rough": 0.2}     # the chance a treat follows what earns one
 RESTING = np.array([1, 1, 0, 1, 0, 0])                   # stay, none, no hop, hold, quiet, up
 ACTS = ((0, 0), (0, 2), (1, 0), (1, 2), (2, 1), (3, 0), (3, 2), (4, 1), (5, 1))   # slot, answer
 
 
 def tape_of(rng: np.random.Generator) -> np.ndarray:
-    """A made-up tape, as a taught word would hold it: over two to six stretches either one to
+    """A made-up tape, as a taught word would hold it: over one to six stretches either one to
     three acts on a resting body (three tapes of five) or any answers."""
-    stretches = int(rng.integers(2, BINS + 1))
+    stretches = int(rng.integers(1, BINS + 1))
     answers = np.tile(RESTING, (stretches, 1))
     if rng.random() < 0.6:
         for _ in range(int(rng.integers(1, 4))):
@@ -91,7 +97,7 @@ def tape_of(rng: np.random.Generator) -> np.ndarray:
 class Keeper:
     def __init__(self, room, mind, seed: int = 0, refill=(150, 400), answer=(4, 12),
                  toy_every: int = 1500, most_toys: int = 6, bowl_every: int = 6000,
-                 hand_every: int = 300, hand_for=(80, 160), comes=(5, 25),
+                 hand_every: int = 150, hand_for=(80, 160), comes=(5, 25),
                  temper: str = "kind", ask_every=(150, 400), tricks: int = 2, names: int = 3,
                  words: Words | None = None) -> None:
         self.room, self.mind = room, mind
@@ -111,6 +117,8 @@ class Keeper:
         self.said_at = -1000
         self.speed = 0.0
         self.back = 0                           # moments a chasing hand draws back for
+        self.beside = np.zeros(2)               # where a visiting hand goes, from the young one
+        self.pause = self.pause_left = 0        # moments a visiting hand rests where it came to
         self.events: set = set()
         self.stroking = 0
         self.ask_in = int(self.rng.integers(*ask_every))
@@ -119,7 +127,7 @@ class Keeper:
         self.taught: list = []                  # the words with a tape
         self.fresh = len(KINDS) + tricks        # a word it teaches in this life
         self.named = self.answered = self.came = self.shown = self.comforted = 0
-        self.count = dict.fromkeys(("call", "name", "chase", "await", "asked", "followed",
+        self.count = dict.fromkeys(("call", "name", "chase", "visit", "await", "asked", "followed",
                                     "treats", "bound", "requested", "reached", "brought"), 0)
         if mind.gene["recall"] and mind.gene["repertoire"]:
             self.lay(tricks, names)
@@ -202,8 +210,23 @@ class Keeper:
             self.hand = np.clip(at + 1.5 * away / np.linalg.norm(away), low, high)
             self.speed = float(rng.uniform(0.22, 0.35))     # metres a moment: a fright where seen
             self.hand_left = int(rng.integers(30, 80))
+        elif self.doing == "visit":
+            self.hand = rng.uniform(low, high)
+            self.hand_left = int(rng.integers(150, 400))
+            self._aim()
         self.count[self.doing] += 1
         self.shown += 1
+
+    def _aim(self) -> None:
+        """A visiting hand picks where it goes next: a place by the young one, or onto it, and
+        how fast."""
+        rng = self.rng
+        far = 0.0 if rng.random() < 0.3 else float(rng.uniform(0.25, 0.9))
+        angle = float(rng.uniform(-np.pi, np.pi))
+        self.beside = far * np.array([np.cos(angle), np.sin(angle)])
+        fast = rng.random() < RUSHES[self.temper]
+        self.speed = float(rng.uniform(0.22, 0.35) if fast else rng.uniform(0.02, 0.08))
+        self.pause, self.pause_left = int(rng.integers(20, 90)), 0
 
     def _hand(self, at: np.ndarray, lying: bool, heading: float, holding: bool) -> None:
         room, rng = self.room, self.rng
@@ -252,6 +275,22 @@ class Keeper:
                     self.hand = self.hand + min(self.speed, far) * to / max(far, 1e-9)
                     if far - self.speed < float(BODY["radius"]) + 0.06:
                         self.back = int(rng.integers(10, 25))
+            elif self.doing == "visit":
+                goal = np.clip(at + self.beside, 0.1, np.array(FLOOR) - 0.1)
+                gap = goal - self.hand
+                off = float(np.linalg.norm(gap))
+                if self.pause_left > 0:         # it rests where it came to, and strokes what is under it
+                    self.pause_left -= 1
+                    self.hand = self.hand + rng.normal(0.0, 0.004, 2)
+                    if far < float(BODY["radius"]) + 0.05 and self.t % 4 == 0:
+                        room.message("stroke")
+                    if not self.pause_left:
+                        self._aim()
+                elif off > 0.05:                # a careful hand slows down by the body
+                    careful = self.speed < 0.1 and far < 0.4
+                    self.hand = self.hand + min(0.03 if careful else self.speed, off) * gap / off
+                else:
+                    self.pause_left = self.pause
             elif self.doing == "await":
                 if "dropped" in self.events and far < 0.6 and not lying:
                     self.stroking = 3

@@ -57,10 +57,19 @@ its memory of words shows. A low mood makes her stay and call, a high one makes 
 each count (the same scene fed, without the toy, with a word it never heard, at a low trust).
 `battery.py --mother` gives her own counts on the same scenes.
 
-Every life has a keeper with a temper (`keeper.py`). A kind keeper calls, strokes, names toys
-and gives treats. A rough one rushes its hand at the young one and hits it. A mixed one does
-both. Each life begins at a trust drawn between 0.05 and 0.95, so the rows hold a shy Mochi with
-a kind keeper as well as a trusting one with a rough keeper.
+Every life has a keeper with a temper (`keeper.py`). A kind keeper visits, calls, strokes,
+names toys and gives treats. A rough one rushes its hand at the young one and hits it. A mixed
+one does both. The hand is in the room for more than half of a life, as a player's pointer is:
+it glides to a place by the young one, rests there, follows, and strokes a young one that stays
+under it. Each life begins at a trust drawn between 0.05 and 0.95, so the rows hold a shy Mochi
+with a kind keeper as well as a trusting one with a rough keeper. A schooling runs its lives
+with `--start wide`: a life begins at a drawn mood and drawn needs, and half of its thousands of
+moments begin so again at a drawn trust. The rows then hold a starving, a worn out and a low
+Mochi finding its way back, and a shy one late in a life.
+
+Every line of a life's log carries the brain's vitals (`vitals.py`): how far its synapses moved
+since the life began, the critic's error, what its rests taught, what its memories hold and the
+answers each slot gave.
 
 ### Mood and trust
 
@@ -72,8 +81,9 @@ it: a treat lifts it, a fright lowers it.
 
 **Trust** is what its player's hand and treats were to it. Strokes, treats and a calm hand near
 it raise it. A hand that comes at it fast gives it a fright, and a fright or a hit with the
-hand close lowers it. A hand that leaves fast, or that moves beside it, is no fright. A new
-Mochi begins shy, at 0.3.
+hand close lowers it. A hand that leaves fast, or that moves beside it, is no fright. A hand
+that picks it up gives it a fright while its trust is under 0.5; from 0.5 on it lets itself be
+carried. A new Mochi begins shy, at 0.3.
 
 Both are born rules on lived events. What a Mochi does with them is learned from the mother.
 At a low trust it flees the hand at a distance that shrinks as its trust grows, and watches the
@@ -103,9 +113,12 @@ speaks on seeing it and the ear waits for the word to end. So where a word with 
 followed by no act, its window begins 1.6 seconds ahead of the word. A word that shows its tape
 is paid for what was done since it was heard.
 
-**A name.** A word said while Mochi's eyes rest on a thing the hand is at names that kind of
-thing. After three such hearings the word wants the thing: the sense shows the kind until a
-thing of it is reached, and the mother's habit is to go to it and take what can be carried.
+**A name.** A word said while the hand shows Mochi a thing names that kind of thing. The hand
+shows a thing where it is at it (within 0.35 m) and Mochi's eyes rest on the thing or on the
+hand. The word counts for what was shown in the 1.2 seconds before it reached the mind, since a
+spoken word arrives after it was begun and the eyes move on. After three such hearings the word
+wants the thing: the sense shows the kind until a thing of it is reached, and the mother's
+habit is to go to it and take what can be carried.
 
 **A call.** A word that holds neither a tape nor a name wants the hand.
 

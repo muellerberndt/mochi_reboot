@@ -48,7 +48,8 @@ def lives(a, folder: str, first: int, count: int, lead: float, brain: str) -> No
             continue
         args = ["life.py", "--out", out, "--seed", str(seed), "--moments", str(a.moments),
                 "--lead", str(lead), "--size", a.size, "--compose", a.compose, "--genes", a.genes,
-                "--mother", a.mother, "--keeper", a.keeper, "--day", str(a.day)]
+                "--mother", a.mother, "--keeper", a.keeper, "--day", str(a.day),
+                "--start", a.start]
         if brain:
             args += ["--brain", brain]
         jobs.append(run(args, os.path.join(out, "life")))
@@ -138,5 +139,7 @@ if __name__ == "__main__":
     p.add_argument("--held", type=int, default=3, help="lives a round holds out")
     p.add_argument("--keep", default="best", choices=["best", "last"])
     p.add_argument("--day", type=float, default=30.0)
+    p.add_argument("--start", default="wide", choices=["plain", "wide"],
+                   help="wide: every life begins at a drawn mood and drawn needs (`life.py`)")
     p.add_argument("--battery", action="store_true")
     school(p.parse_args())
