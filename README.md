@@ -36,7 +36,7 @@ A schooling has three parts.
 2. **The classroom** (`classroom.py`). The brain is taught from the rows of many lives, in
    lessons of 32 rows drawn across all of them, the seldom answers more often.
 3. **Weaning** (`life.py --learn`). The brain lives alone and learns from what its life pays:
-   meals, sleep, strokes, treats, and its curiosity.
+   meals, sleep, strokes, treats, and what is new to it as far as it is bored.
 
 Why lives and lessons are apart: a lesson a moment, given in the order lived, does not teach a
 habit. The mother shows one habit for hundreds of moments on end (walking to the food, lying on
@@ -48,18 +48,67 @@ part of each life while the mother keeps answering, and the next classroom also 
 would have done where the young one's own acts led.
 
 What the mother shows: eating when hungry and leaving food when fed, walking back to food seen
-earlier, begging at the empty bowl, lying down on the bed when tired, going to a new toy and to
-the hand, carrying toys to the bed, calling when lonely, and answering a stroke. `battery.py`
-counts each of them in scripted scenes on a schooled brain, with a control beside each count
-(the same scene fed, without the toy, without the hand). Tricks are not taught in the nursery.
-A trick is a word the player says and a treat when the right act follows, and the battery
-measures how fast a schooled brain picks one up, against a word that is never paid.
+earlier, begging at the empty bowl, lying down on the bed when tired, going to a new toy,
+carrying toys to the bed, calling when lonely, and answering a stroke. With the hand she shows
+what its trust allows: fleeing a hand it does not trust, watching it from a distance, coming
+when called, bringing what it carries, seeking the hand when lonely. With a word she does what
+its memory of words shows. A low mood makes her stay and call, a high one makes her hop along.
+`battery.py` counts each of them in scripted scenes on a schooled brain, with a control beside
+each count (the same scene fed, without the toy, with a word it never heard, at a low trust).
+`battery.py --mother` gives her own counts on the same scenes.
+
+Every life has a keeper with a temper (`keeper.py`). A kind keeper calls, strokes, names toys
+and gives treats. A rough one rushes its hand at the young one and hits it. A mixed one does
+both. Each life begins at a trust drawn between 0.05 and 0.95, so the rows hold a shy Mochi with
+a kind keeper as well as a trusting one with a rough keeper.
+
+### Mood and trust
+
+Mochi keeps two numbers about its life, and its brain takes both as the sense `heart`
+(spec `mind.heart`).
+
+**Mood** follows its ease, which is how far its heaviest need is from full, and every pay moves
+it: a treat lifts it, a fright lowers it.
+
+**Trust** is what its player's hand and treats were to it. Strokes, treats and a calm hand near
+it raise it. A hand that moves fast near it gives it a fright, and a fright or a hit with the
+hand close lowers it. A new Mochi begins shy, at 0.3.
+
+Both are born rules on lived events. What a Mochi does with them is learned from the mother.
+At a low trust it flees the hand at a distance that shrinks as its trust grows, and watches the
+hand from just outside that distance, so a hand that rests near a shy Mochi draws it closer
+moment by moment. The gene `heart=False` of the mind holds both numbers still.
+
+### Tricks and names
+
+A word the player says leaves a trace, and a memory keeps what followed it (`recall.py`,
+spec `mind.recall`). The brain takes what the memory holds for the word on the ear as the sense
+`recall`.
+
+**A trick.** When a treat comes within 3.6 seconds of a word, what Mochi did since the word is
+bound to it: a tape of six stretches of 0.4 seconds, the answer of each action slot in each.
+The next time the word is heard the sense shows the tape stretch by stretch, and a brain
+schooled on the mother's rows does what it shows. One treat binds a tape. A treat for a
+repetition deepens it, a repetition with no treat fades it, and a word paid twelve times is
+kept for good. Whatever was done in the paid window is on the tape, a turn of the head as much
+as the hop the player meant.
+
+**A name.** A word said while Mochi's eyes rest on a thing the hand is at names that kind of
+thing. After three such hearings the word wants the thing: the sense shows the kind until a
+thing of it is reached, and the mother's habit is to go to it and take what can be carried.
+
+**A call.** A word that holds neither a tape nor a name wants the hand.
+
+The memory is a born structure. What it holds is lived, and doing what it shows is learned in
+the nursery, where every life holds words with tapes and names from its first moment. The gene
+`recall=False` leaves the sense at "nothing recalled", for a brain that has the pay of its
+treats alone to bind a word to an act.
 
 ### Words
 
-Mochi rarely takes up a word. Every utterance that reaches its ear leaves a trace, a sound like
-an earlier one deepens that trace, and a trace becomes a word of its own with a small chance that
-grows with how often the sound was heard (`repertoire.py`). When it speaks it says a sound it was
+Mochi rarely takes up a word to say. Every utterance that reaches its ear leaves a trace, a
+sound like an earlier one deepens that trace, and a trace becomes a word of its own with a small
+chance that grows with how often the sound was heard (`repertoire.py`). When it speaks it says a sound it was
 paid for, else a word of that repertoire, else its own call: a sound it is born with.
 
 The keeper's words in the nursery come from `nursery/words/`: 160 made-up words, eight takes
@@ -68,7 +117,10 @@ ones the page's microphone gives. Two different words lie close as the ear codes
 0.74 at the median), because a voice and a microphone lay a level on every band of every word.
 The mind takes each band's mean over the utterance out before the brain hears the code
 (`contract.adapted`): the takes of one word stay alike (0.89), two words lie apart (0.19), and
-another microphone changes neither.
+another microphone changes neither. Two utterances count as one word at a cosine of 0.75 with
+each frame's mean taken out as well (`contract.keyed`): of 24 words heard 40 times each in
+mixed order, 94 hearings of 100 fall into the largest trace of their word and 3 into a trace of
+another word.
 
 ## Licence
 

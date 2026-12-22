@@ -6,9 +6,19 @@ The Python here is the reference for the Rust mind the page runs (`mind/`). One 
 2. the map's things, read in the body's frame, fill the sense `ring`;
 3. the brain's focus (drawn by surprise in the library) fills `eyes` and `gaze` and turns the
    head;
-4. the moment's pay is the room's (meal, treat, stroke, sleep, hit) and the curiosity pay:
-   boredom falls with the surprise on the map, and that fall is paid as a meal is by hunger;
-5. the brain lives the moment and answers its six slots.
+4. the moment's pay is the room's (meal, treat, stroke, sleep, hit), the curiosity pay
+   (boredom falls with the surprise on the map, and that fall is paid as a meal is by hunger)
+   and a fright where the hand moves fast near the body;
+5. its mood and its trust move with what the moment brought, and fill the sense `heart`;
+6. the memory of heard words fills the sense `recall` (`recall.py`);
+7. the brain lives the moment and answers its six slots.
+
+The heart. Mood is how it is with itself: it follows its ease (1 less its heaviest need) and is
+lifted or lowered by every pay. Trust is what the hand and the treats of its player were to it:
+strokes, treats and a calm hand near it raise it, a hand that moves fast near it and a hit with
+the hand close lower it. Both are born rules (spec `mind.heart`) on what was lived, and the
+brain takes them as a sense: what a happy, a sad, a trusting or a shy Mochi does is learned
+(`mother.py`). The gene `heart=False` holds both at their first values.
 
 The ear. Two words as the ear codes them lie close (cosine 0.74 at the median of the word
 table), most of each code being the level a band that a voice and a microphone lay on every
@@ -38,10 +48,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from contract import (ANSWER, BEARINGS, EAR, FLOOR, KINDS, LOOK, PER_BEARING, READINGS,
-                      RING_BEARING, RING_NEAR, RING_PER_KIND, SENSES, SLOT, SLOTS, SPEC, TUNED,
-                      adapted, along, around, body_tuned, look_read, look_rows, made_up, near,
-                      rays_tuned, wrap)
+from contract import (ANSWER, BEARINGS, EAR, FLOOR, KIND, KINDS, LOOK, MOMENT, NEED_CENTRES,
+                      PER_BEARING, READINGS, RING_BEARING, RING_NEAR, RING_PER_KIND, SENSES, SLOT,
+                      SLOTS, SPEC, TUNED, adapted, along, around, bells, body_tuned, look_read,
+                      look_rows, made_up, near, rays_tuned, wrap)
+from recall import NAMELESS, Recall
 from repertoire import Repertoire
 from rows import whole
 
@@ -59,12 +70,16 @@ GENES = {
     "voice_hold": int(RULES["voice"]["hold"]),         # moments an utterance of its own lasts
     "voice_gap": int(RULES["voice"]["gap"]),           # moments of silence after it
     "repertoire": True,    # words are the few heard sounds it took up (`repertoire.py`)
+    "heart": True,         # mood and trust move with what is lived
+    "recall": True,        # the memory of heard words shows what was paid after a word
     "recite": float(RULES["said"]["recite"]),          # the chance an utterance with no word for the moment is a word
     "rest_every": int(RULES["sleep"]["rest_every"]),   # moments between two rests while asleep
     "near": 0.3,           # metres within which a thing is the focus's thing
     "ahead": 0.26,         # radians around the head's direction the eyes rest on with no focus
 }
 SILENT_LOOK = {name: np.zeros((1, LOOK.widths[name])) for name in READINGS}
+MOOD, TRUST, FRIGHT = (RULES["heart"][k] for k in ("mood", "trust", "fright"))
+WEIGHTS = np.array(MOOD["weights"], dtype=float)
 
 
 class Mind:
@@ -78,6 +93,11 @@ class Mind:
         self.call = adapted(EAR.code(made_up(np.random.default_rng((seed, 6)))))
         self.repertoire = Repertoire(EAR.width, seed, **{
             k: RULES["repertoire"][k] for k in ("agree", "fade", "take", "most", "traces")})
+        self.recall = Recall(self.repertoire)
+        self.mood, self.trust = float(MOOD["start"]), float(TRUST["start"])
+        self.hand_at: np.ndarray | None = None   # where the eyes saw the hand a moment ago
+        self.since_fright = 1000            # moments since the last fright
+        self.reached = False                # a thing of the wanted kind lies within reach
         self.uttering = self.quiet = 0      # moments left of its utterance, and of the silence
         self.said: str | None = None        # what the utterance begun at this moment is
         ring = brain.senses["ring"]
@@ -102,7 +122,64 @@ class Mind:
         heard = adapted(code)
         self.heard = [heard, 0]
         self.room.heard()
-        return self.gene["repertoire"] and self.repertoire.hear(heard)
+        taken = self.gene["repertoire"] and self.repertoire.hear(heard)
+        if self.gene["repertoire"] and self.gene["recall"]:
+            arrive = float(RULES["recall"]["arrive"])
+            self.recall.heard(self._shown(), {int(t["kind"]) for t in self.things
+                                               if t["distance"] <= arrive})
+        return taken
+
+    def _shown(self) -> int | None:
+        """The kind of the thing the eyes rest on where the hand, in view, is at it."""
+        thing = self.attended[0]
+        if thing is None or thing["kind"] in NAMELESS:
+            return None
+        at = float(RULES["recall"]["show_range"])
+        hands = [t for t in self.things if t["kind"] == KIND["hand"] and t["seen"]]
+        if any(np.linalg.norm(hand["place"] - thing["place"]) <= at for hand in hands):
+            return int(thing["kind"])
+        return None
+
+    def _heart(self, sensed, at: np.ndarray, total: float) -> bool:
+        """Mood and trust after this moment. Gives whether the moment held a fright."""
+        events = {event["e"] for event in sensed.events}
+        if "treat" in events and self.gene["recall"]:
+            self.recall.treat()
+        hand = next((s for s in sensed.seen if s["kind"] == KIND["hand"]), None)
+        self.since_fright += 1
+        fright = company = close = False
+        if hand is not None:
+            place = np.asarray(hand["place"], dtype=float)
+            distance = float(np.linalg.norm(place - at))
+            if self.hand_at is not None:
+                speed = float(np.linalg.norm(place - self.hand_at)) / MOMENT
+                fright = (speed > FRIGHT["speed"] and distance < FRIGHT["range"]
+                          and self.since_fright >= FRIGHT["every"])
+                company = (speed < TRUST["slow"] and distance < TRUST["company_range"]
+                           and self.since_fright >= TRUST["calm_after"])
+            close = distance < TRUST["hurt_range"]
+            self.hand_at = place
+        else:
+            self.hand_at = None
+        if fright:
+            self.since_fright = 0
+            total += float(FRIGHT["pay"])
+        if not self.gene["heart"]:
+            return fright
+        if "stroke" in events:
+            self.trust += TRUST["stroke"] * (1.0 - self.trust)
+        if "treat" in events:
+            self.trust += TRUST["treat"] * (1.0 - self.trust)
+        if company:
+            self.trust += TRUST["company"] * (1.0 - self.trust)
+        if fright:
+            self.trust -= TRUST["fright"] * self.trust
+        if "hit" in events and close:
+            self.trust -= TRUST["hurt"] * self.trust
+        ease = 1.0 - float(np.max(WEIGHTS * np.asarray(sensed.raw_needs, dtype=float)))
+        self.mood = float(np.clip(
+            self.mood + MOOD["follow"] * (ease - self.mood) + MOOD["lift"] * total, 0.0, 1.0))
+        return fright
 
     @property
     def listening(self) -> bool:
@@ -263,6 +340,8 @@ class Mind:
         self.home.reset()
         self.heard = None
         self.things = []
+        self.recall.forget()
+        self.hand_at = None
 
     def sense(self, sensed) -> None:
         """The first half of a moment: the eye's reports reach the map, and the moment's
@@ -291,7 +370,12 @@ class Mind:
                    self.gene["curiosity_relief"] * self._curiosity(things))
         room.curiosity(4.0 * fall)       # the room takes a quarter of the pay from boredom
         pay = dict(sensed.pay, curiosity=4.0 * fall)
+        if self._heart(sensed, at, float(sum(pay.values()))):
+            pay["fright"] = float(FRIGHT["pay"])
         total = float(sum(pay.values()))
+        wanted = self.recall.wanted
+        self.reached = wanted is not None and any(
+            t["kind"] == wanted[0] and t["distance"] <= RULES["recall"]["arrive"] for t in things)
         observation = {
             "ring": self._ring_by_kind(things) if self.tuned else self._ring(things),
             "eyes": SILENT_LOOK if thing is None else look_rows(thing["look"]),
@@ -301,7 +385,12 @@ class Mind:
             "body": (body_tuned(sensed.body) if self.tuned else sensed.body)[None],
             "needs": sensed.needs[None], "since": sensed.since[None],
             "ear": self._ear(),
+            "heart": np.concatenate([bells(self.mood, NEED_CENTRES, 1.0 / 3.0),
+                                     bells(self.trust, NEED_CENTRES, 1.0 / 3.0)])[None],
+            "recall": self.recall.read(),
         }
+        observation = {name: given for name, given in observation.items()
+                       if name in brain.senses}     # a brain takes the senses it was composed on
         if self.saying is not None:
             observation["voice"] = self.saying
         asleep = any(e["e"] == "slept" for e in sensed.events) or (
@@ -353,6 +442,7 @@ class Mind:
             self.heard[1] += 1
             if self.heard[1] >= self.gene["ear_hold"] + self.gene["ear_echo"]:
                 self.heard = None
+        self.recall.moment(answers, self.reached)
         room.act(answers)
         focus = brain.focus
         self.view = {
@@ -362,8 +452,11 @@ class Mind:
             "attended": None if thing is None else int(thing["kind"]),
             "pay": pay, "total": total, "answers": answers.tolist(),
             "said": self.said,
+            "mood": self.mood, "trust": self.trust, "fright": "fright" in pay,
+            "recall": dict(self.recall.shown(), event=self.recall.event),
             "resting": bool(rest), "mode": mode, "at": at, "heading": heading,
         }
+        self.recall.event = None
         self.moments += 1
         return answers
 

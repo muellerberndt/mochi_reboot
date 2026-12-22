@@ -13,6 +13,9 @@ import numpy as np
 
 from contract import BODY, FLOOR, KIND, MOMENT, SPEC, look_of, needs_sense, since_sense, wrap
 
+POKE_SPEED, POKE_PAIN, HAND_RADIUS = 0.5, 0.3, 0.08     # a fast hand on the body is a hard hit
+HAND_NEAR, HAND_COMPANY = 0.5, 0.02     # within these metres the hand takes this loneliness a second
+
 STEPS = int(SPEC["clock"]["physics_hz"] / SPEC["clock"]["moment_hz"])
 DT = 1.0 / float(SPEC["clock"]["physics_hz"])
 R = float(BODY["radius"])
@@ -103,6 +106,7 @@ class Flat:
         self.t = 0.0
         self.light: np.ndarray | None = None
         self.hand: np.ndarray | None = None
+        self._hand_was: np.ndarray | None = None
         self._pay = dict.fromkeys(("meal", "treat", "stroke", "sleep", "hit"), 0.0)
         self._events: list = []
         self._stroke = self._hit = False
@@ -319,6 +323,8 @@ class Flat:
                 self.asleep = False
                 self.since[5] = 0.0
                 self._events.append({"e": "woke"})
+        if self.hand is not None and np.linalg.norm(self.hand - self.at) <= HAND_NEAR:
+            self.need[3] -= HAND_COMPANY * DT
         self.need[4] = max(0.0, self.need[4] - float(RATES["pain"]["decay_per_minute"]) / 60.0 * DT)
         self.need = np.clip(self.need, 0.0, 1.0)
         self.since += DT
@@ -440,8 +446,21 @@ class Flat:
                 self.since[4] = 0.0
         return out
 
+    def _poke(self) -> None:
+        """The hand, moving faster than half a metre a second onto the body, hits it."""
+        if self.hand is not None and self._hand_was is not None:
+            speed = float(np.linalg.norm(self.hand - self._hand_was)) / MOMENT
+            if speed > POKE_SPEED and np.linalg.norm(self.hand - self.at) < R + HAND_RADIUS:
+                self._hit = True
+                added = min(1.0, self.need[4] + POKE_PAIN) - self.need[4]
+                self.need[4] += added
+                self._pay["hit"] -= 2.0 * added
+                self._events.append({"e": "hit"})
+        self._hand_was = None if self.hand is None else self.hand.copy()
+
     def moment(self) -> Sensed:
         self._mouth()
+        self._poke()
         for _ in range(STEPS):
             self._step()
         seen = self._seen()

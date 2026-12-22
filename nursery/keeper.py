@@ -1,9 +1,26 @@
 """The keeper and the trainer: scripted players for the nursery, and the words they say.
 
 The keeper fills the bowl (sooner when the young one calls at the empty bowl), brings a toy from
-time to time, moves the bowl on rare days, shows its hand and strokes the young one when it
-comes to the hand, comes and strokes it when it calls while lonely, and names the thing its
-eyes rest on.
+time to time, moves the bowl on rare days, and comes and strokes the young one when it calls
+while lonely. Its hand does one thing at a time, drawn by its temper:
+
+  call    the hand shows somewhere in the room and the keeper calls; it strokes the young one
+          when it comes, and a treat may follow
+  name    the hand goes to a toy and stays at it; while the young one's eyes rest on that toy
+          the keeper says the toy's word
+  chase   the hand rushes at the young one, hits it where it catches it, draws back and
+          comes again
+  await   the hand shows while the voice asks for a thing that can be carried, or before a
+          young one that carries something; it strokes the young one when the thing is let
+          go at the hand, and a treat may follow
+
+A kind keeper calls and names, a rough one mostly chases, a mixed one does all three. Its
+voice asks for what the young one knows: a word with a tape (a treat follows when the tape was
+followed), a new word (a treat follows some windows, whatever was done, until the word shows
+acts) and the word of a kind it named (a treat may follow when the thing is reached). The
+keeper lays a few words into the memory as an earlier life would have left them (`lay`), so
+every life holds words that show acts and words that name things from its first moment.
+
 The trainer teaches tricks as a player does: it says a word, and a treat follows when the young
 one does the trick within a few moments. Both move the room's things and never the young one.
 A pet in the page has its player instead.
@@ -14,7 +31,8 @@ import json
 
 import numpy as np
 
-from contract import FLOOR, KIND, KINDS, WORDS
+from contract import BODY, FLOOR, KIND, KINDS, SLOTS, WORDS, adapted
+from recall import BIN, BINS, STARTS
 
 TOYS = ["ball", "block", "box", "bell", "mouse", "lamp", "ramp", "other", "lever"]
 
@@ -41,25 +59,90 @@ class Words:
         return self.table[self.own[int(word)]].mean(axis=0)
 
 
+TEMPERS = {        # the chance of each thing the hand does, by the keeper's temper
+    "kind": {"call": 0.5, "name": 0.5, "chase": 0.0},
+    "mixed": {"call": 0.35, "name": 0.35, "chase": 0.3},
+    "rough": {"call": 0.15, "name": 0.15, "chase": 0.7},
+}
+GENEROUS = {"kind": 0.8, "mixed": 0.5, "rough": 0.2}     # the chance a treat follows what earns one
+RESTING = np.array([1, 1, 0, 1, 0, 0])                   # stay, none, no hop, hold, quiet, up
+ACTS = ((0, 0), (0, 2), (1, 0), (1, 2), (2, 1), (3, 0), (3, 2), (4, 1), (5, 1))   # slot, answer
+
+
+def tape_of(rng: np.random.Generator) -> np.ndarray:
+    """A made-up tape, as a taught word would hold it: over two to six stretches either one to
+    three acts on a resting body (three tapes of five) or any answers."""
+    stretches = int(rng.integers(2, BINS + 1))
+    answers = np.tile(RESTING, (stretches, 1))
+    if rng.random() < 0.6:
+        for _ in range(int(rng.integers(1, 4))):
+            slot, answer = ACTS[int(rng.integers(len(ACTS)))]
+            first = int(rng.integers(stretches))
+            answers[first:int(rng.integers(first, stretches)) + 1, slot] = answer
+    else:
+        for slot, width in enumerate(SLOTS):
+            answers[:, slot] = rng.integers(width, size=stretches)
+    tape = np.zeros((BINS, sum(SLOTS)))
+    for b in range(stretches):
+        tape[b, STARTS + answers[b]] = 1.0
+    return tape
+
+
 class Keeper:
     def __init__(self, room, mind, seed: int = 0, refill=(150, 400), answer=(4, 12),
                  toy_every: int = 1500, most_toys: int = 6, bowl_every: int = 6000,
-                 hand_every: int = 700, hand_for=(80, 160), comes=(5, 25),
-                 naming: float = 0.03, words: Words | None = None) -> None:
+                 hand_every: int = 300, hand_for=(80, 160), comes=(5, 25),
+                 temper: str = "kind", ask_every=(150, 400), tricks: int = 2, names: int = 3,
+                 words: Words | None = None) -> None:
         self.room, self.mind = room, mind
         self.rng = np.random.default_rng(seed)
         self.refill, self.answer = refill, answer
         self.toy_every, self.most_toys, self.bowl_every = toy_every, most_toys, bowl_every
         self.hand_every, self.hand_for, self.comes = hand_every, hand_for, comes
+        self.temper, self.ask_every = temper, ask_every
         self.coming = 0                         # moments until it comes to a lonely call
-        self.naming = naming
         self.words = words or Words(seed)
         self.empty_for = 0
         self.fill_after = int(self.rng.integers(*refill))
-        self.hand: np.ndarray | None = None     # where the hand is shown
+        self.hand: np.ndarray | None = None     # where the hand is
         self.hand_left = 0
+        self.doing: str | None = None           # what the hand does: call, name, chase
+        self.toy: int | None = None             # the thing a naming hand is at
+        self.said_at = -1000
+        self.speed = 0.0
+        self.back = 0                           # moments a chasing hand draws back for
+        self.events: set = set()
         self.stroking = 0
+        self.ask_in = int(self.rng.integers(*ask_every))
+        self.asked: dict | None = None          # what the voice asked for and awaits
+        self.t = 0
+        self.taught: list = []                  # the words with a tape
+        self.fresh = len(KINDS) + tricks        # a word it teaches in this life
         self.named = self.answered = self.came = self.shown = self.comforted = 0
+        self.count = dict.fromkeys(("call", "name", "chase", "await", "asked", "followed",
+                                    "treats", "bound", "requested", "reached", "brought"), 0)
+        if mind.gene["recall"] and mind.gene["repertoire"]:
+            self.lay(tricks, names)
+
+    def _trace(self, word: int) -> int | None:
+        """The trace the memory holds of `word`, None where it holds none."""
+        return self.mind.repertoire._like(adapted(self.words.mean(word)).reshape(-1))
+
+    def lay(self, tricks: int, names: int) -> None:
+        """Words as an earlier life would have left them: `tricks` words with a tape and a
+        hold, and `names` kinds of toys named."""
+        mind, rng = self.mind, self.rng
+        for word in range(len(KINDS), len(KINDS) + tricks):
+            mind.repertoire.hear(adapted(self.words.mean(word)).reshape(-1))
+            mind.recall.teach(mind.repertoire.last, tape_of(rng), float(rng.uniform(0.6, 1.0)),
+                              int(rng.integers(1, 16)))
+            self.taught.append(word)
+        here = [KIND[t.kind] for t in self.room.things.values() if t.kind in TOYS]
+        rest = [KIND[k] for k in TOYS if KIND[k] not in here]
+        order = list(rng.permutation(here)) + list(rng.permutation(rest))   # the toys of its room first
+        for kind in order[:names]:
+            mind.repertoire.hear(adapted(self.words.mean(int(kind))).reshape(-1))
+            mind.recall.call(mind.repertoire.last, int(kind), float(rng.uniform(0.7, 1.0)))
 
     def _bowl(self, at: np.ndarray) -> None:
         room, rng = self.room, self.rng
@@ -80,14 +163,56 @@ class Keeper:
                          taste=float(rng.choice([1.0, 1.0, 1.2])))
             self.empty_for, self.fill_after = 0, int(rng.integers(*self.refill))
 
-    def _hand(self, at: np.ndarray, lying: bool) -> None:
+    def _say(self, word: int) -> bool:
+        """Say a word where the ear is free."""
+        if self.mind.heard is not None:
+            return False
+        self.mind.hear(self.words.take(word))
+        self.said_at = self.t
+        return True
+
+    def _treat(self) -> None:
+        if self.rng.random() < GENEROUS[self.temper]:
+            self.room.message("treat")
+            self.count["treats"] += 1
+
+    def _leave(self) -> None:
+        self.hand, self.hand_left, self.doing, self.toy = None, 0, None, None
+        self.room.message("hand", pos=None)
+
+    def _begin(self, at: np.ndarray) -> None:
+        """The hand begins one of the things it does."""
+        room, rng = self.room, self.rng
+        chances = TEMPERS[self.temper]
+        self.doing = str(rng.choice(list(chances), p=list(chances.values())))
+        self.hand_left = int(rng.integers(*self.hand_for))
+        low, high = np.array([0.4, 0.4]), np.array(FLOOR) - 0.4
+        if self.doing == "name":
+            toys = [t for t in room.things.values() if t.kind in TOYS and not t.held]
+            if not toys:
+                self.doing = "call"
+            else:
+                toy = toys[int(rng.integers(len(toys)))]
+                self.toy, self.hand = toy.id, toy.at + rng.normal(0.0, 0.03, 2)
+        if self.doing == "call":
+            self.hand = rng.uniform(low, high)
+            self._say(KIND["hand"])
+        elif self.doing == "chase":
+            away = rng.normal(size=2)
+            self.hand = np.clip(at + 1.5 * away / np.linalg.norm(away), low, high)
+            self.speed = float(rng.uniform(0.12, 0.25))
+            self.hand_left = int(rng.integers(30, 80))
+        self.count[self.doing] += 1
+        self.shown += 1
+
+    def _hand(self, at: np.ndarray, lying: bool, heading: float, holding: bool) -> None:
         room, rng = self.room, self.rng
         if self.stroking:                       # a stroke lasts three moments
             self.stroking -= 1
             room.message("stroke")
             if not self.stroking:
-                self.hand, self.hand_left = None, 0
-                room.message("hand", pos=None)
+                self._treat()
+                self._leave()
             return
         if self.hand is None:
             if lying:
@@ -99,29 +224,140 @@ class Keeper:
                     return
                 self.hand, self.hand_left, self.stroking = at.copy(), 3, 3
                 self.comforted += 1
-            elif self.mind.said is not None and room.need[3] >= 0.6:
+            elif (self.mind.said is not None and room.need[3] >= 0.6
+                  and self.temper != "rough"):
                 self.coming = int(rng.integers(*self.comes))
                 return
-            elif rng.random() < 1.0 / self.hand_every:      # the hand, somewhere in the room
-                self.hand = rng.uniform([0.4, 0.4], [FLOOR[0] - 0.4, FLOOR[1] - 0.4])
-                self.hand_left = int(rng.integers(*self.hand_for))
-                self.shown += 1
-                self.mind.hear(self.words.take(KIND["hand"]))
+            elif holding and self.temper != "rough" and rng.random() < 0.03:
+                angle = heading + float(rng.uniform(-0.5, 0.5))     # before it, where it sees
+                self.hand = np.clip(at + float(rng.uniform(0.8, 1.3)) * np.array(
+                    [np.cos(angle), np.sin(angle)]), 0.2, np.array(FLOOR) - 0.2)
+                self.doing, self.hand_left = "await", int(rng.integers(*self.hand_for))
+                self.count["await"] += 1
+            elif rng.random() < 1.0 / self.hand_every:
+                self._begin(at)
             else:
                 return
         else:
-            self.hand = np.clip(self.hand + rng.normal(0.0, 0.015, 2), 0.2, np.array(FLOOR) - 0.2)
             self.hand_left -= 1
-            if np.linalg.norm(at - self.hand) < 0.35 and not lying:
-                self.stroking = 3
-                self.came += 1
-            elif self.hand_left <= 0:
-                self.hand = None
+            to = at - self.hand
+            far = float(np.linalg.norm(to))
+            if self.doing == "chase":
+                if self.back:                   # it draws back after a hit, and comes again
+                    self.back -= 1
+                    if far < 0.9:
+                        self.hand = np.clip(self.hand - 0.1 * to / max(far, 1e-9), 0.1,
+                                            np.array(FLOOR) - 0.1)
+                else:
+                    self.hand = self.hand + min(self.speed, far) * to / max(far, 1e-9)
+                    if far - self.speed < float(BODY["radius"]) + 0.06:
+                        self.back = int(rng.integers(10, 25))
+            elif self.doing == "await":
+                if "dropped" in self.events and far < 0.6 and not lying:
+                    self.stroking = 3
+                    self.count["brought"] += 1
+            elif self.doing == "name":
+                toy = room.things.get(self.toy)
+                thing = self.mind.attended[0]
+                if toy is None or toy.held:
+                    self.hand_left = 0
+                else:                           # the hand stays at the toy, moving slowly
+                    step = toy.at + rng.normal(0.0, 0.03, 2) - self.hand
+                    self.hand = self.hand + step * min(1.0, 0.02 / max(np.linalg.norm(step), 1e-9))
+                    if (thing is not None and thing["kind"] == KIND[toy.kind]
+                            and np.linalg.norm(thing["place"] - toy.at) < 0.3
+                            and self.t - self.said_at >= 30 and self._say(KIND[toy.kind])):
+                        self.named += 1
+            else:                               # a call: the hand waits where it shows
+                self.hand = np.clip(self.hand + rng.normal(0.0, 0.008, 2), 0.2,
+                                    np.array(FLOOR) - 0.2)
+                if far < 0.35 and not lying:
+                    self.stroking = 3
+                    self.came += 1
+            if self.hand_left <= 0 and not self.stroking:
+                self._leave()
+                return
         room.message("hand", pos=self.hand)
+
+    def _voice(self, lying: bool) -> None:
+        """What the voice asks for, and the treat that follows."""
+        mind, rng, recall = self.mind, self.rng, self.mind.recall
+        asked = self.asked
+        if asked is not None:
+            window = recall.window
+            age = None if window is None else len(window["answers"])
+            if asked["what"] == "tape":
+                if age is None or age > asked["at"] + 6:
+                    self.asked = None
+                elif age >= asked["at"]:
+                    followed = recall.followed()
+                    if followed is not None and followed >= 0.8:
+                        self.count["followed"] += 1
+                        self._treat()
+                    self.asked = None
+            elif asked["what"] == "fresh":
+                if age is None or age > asked["at"] + 6:
+                    self.asked = None
+                elif age >= asked["at"]:
+                    if rng.random() < 0.5:
+                        self.room.message("treat")
+                        self.count["bound"] += 1
+                    self.asked = None
+            elif asked["what"] == "thing":
+                asked["left"] -= 1
+                if mind.reached:
+                    self.count["reached"] += 1
+                    self._treat()
+                    self.asked = None
+                elif asked["left"] <= 0 or recall.wanted is None:
+                    self.asked = None
+            return
+        self.ask_in -= 1
+        if self.ask_in > 0 or lying or mind.heard is not None or not mind.gene["recall"]:
+            return
+        self.ask_in = int(rng.integers(*self.ask_every))
+        named = [k for k in range(len(KINDS))
+                 if (trace := self._trace(k)) is not None and recall.named(trace) == k
+                 and any(t.kind == KINDS[k] and not t.held for t in self.room.things.values())]
+        what = str(rng.choice(["tape", "fresh", "thing"], p=[0.45, 0.2, 0.35]))
+        if what == "thing" and not named:
+            what = "tape"
+        carried = [k for k in named if KINDS[k] in ("block", "bell", "other")]
+        if what == "tape" and not self.taught:
+            what = "fresh"
+        if what == "thing":
+            kind = int(rng.choice(carried if carried and rng.random() < 0.6 else named))
+            if self._say(kind):
+                self.count["requested"] += 1
+                self.asked = {"what": "thing", "left": int(recall.rule["want"])}
+                if (self.hand is None and not self.coming and rng.random() < 0.6
+                        and KINDS[kind] in ("block", "bell", "other")):
+                    self.hand = rng.uniform([0.4, 0.4], np.array(FLOOR) - 0.4)
+                    self.doing, self.hand_left = "await", 2 * int(recall.rule["want"])
+                    self.count["await"] += 1
+                    self.room.message("hand", pos=self.hand)
+            return
+        word = int(rng.choice(self.taught)) if what == "tape" else self.fresh
+        trace = self._trace(word)
+        bound = trace is not None and recall.bound(trace)
+        if not self._say(word):
+            return
+        self.count["asked"] += 1
+        trace = mind.repertoire.last
+        if bound:       # a treat where the tape was followed, after its last stretch
+            known = int(recall.tape[trace].any(axis=1).sum())
+            self.asked = {"what": "tape", "at": min(known * BIN + 2, int(recall.rule["pay_window"]) - 4)}
+        else:           # a word that shows nothing: a treat some windows, whatever was done
+            self.asked = {"what": "fresh", "at": int(rng.integers(6, 19))}
+            if word == self.fresh and self.fresh not in self.taught:
+                self.taught.append(self.fresh)
 
     def moment(self, sensed) -> None:
         room, rng = self.room, self.rng
+        self.t += 1
+        self.events = {event["e"] for event in sensed.events}
         at = np.array([sensed.body[11] * FLOOR[0], sensed.body[12] * FLOOR[1]])
+        lying = bool(sensed.body[5] > 0.5)
         self._bowl(at)
         if rng.random() < 1.0 / self.toy_every:
             toys = [t for t in room.things.values() if t.kind in TOYS and not t.held]
@@ -137,11 +373,9 @@ class Keeper:
                 if np.linalg.norm(piece.at - bowl.at) < bowl.radius:
                     room.message("move", id=piece.id, pos=place + rng.normal(0.0, 0.01, 2))
             room.message("move", id=bowl.id, pos=place)
-        self._hand(at, bool(sensed.body[5] > 0.5))
-        kind = self.mind.view.get("attended")
-        if kind is not None and self.mind.heard is None and rng.random() < self.naming:
-            self.mind.hear(self.words.take(kind))
-            self.named += 1
+        self._voice(lying)
+        heading = float(np.arctan2(sensed.body[9] - 0.5, sensed.body[10] - 0.5))
+        self._hand(at, lying, heading, bool(sensed.touch[9] > 0.5))
 
 
 TRICKS = ("hop", "lie", "speak")

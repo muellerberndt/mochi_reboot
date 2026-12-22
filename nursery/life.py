@@ -10,9 +10,13 @@ and its brain is saved at the end (`brain.npz`), without it it acts as it would 
 nothing. No moment of a life is a lesson. What the brain was given at each moment is written
 beside the mother's answers (`rows.npz`), and the classroom teaches from the rows of many lives.
 
+Each life has a keeper of its own temper (kind, mixed or rough, `keeper.py`) and begins at a
+trust drawn between 0.05 and 0.95, so the rows of a schooling hold a shy Mochi with a kind
+keeper as well as a trusting one with a rough keeper.
+
 The log (`log.jsonl`) holds one line every `--log-every` moments: the pay by part, the meals, the
-needs, how often the brain's own answers were the mother's by the habit she shows (`as_mother`),
-and the pace. With `--tricks` a trainer says a word for each trick and gives a treat when the trick
+needs, the mood and the trust, how often the brain's own answers were the mother's by the habit
+she shows (`as_mother`), what the keeper did, and the pace. With `--tricks` a trainer says a word for each trick and gives a treat when the trick
 follows (`keeper.Trainer`), and one more word it never pays.
 """
 from __future__ import annotations
@@ -37,7 +41,7 @@ from rows import Recorder
 
 def fresh() -> dict:
     return {"n": 0, "pay": {}, "needs": np.zeros(5), "hungry": 0, "events": {}, "modes": {},
-            "said": {}, "doing": {}, "focus": 0, "speak": 0, "lie": 0}
+            "said": {}, "doing": {}, "focus": 0, "speak": 0, "lie": 0, "mood": 0.0, "trust": 0.0}
 
 
 def count(tally, mind, sensed, answers, shown, mode, doing) -> None:
@@ -45,6 +49,8 @@ def count(tally, mind, sensed, answers, shown, mode, doing) -> None:
     for part, value in mind.view["pay"].items():
         tally["pay"][part] = tally["pay"].get(part, 0.0) + float(value)
     tally["needs"] += sensed.raw_needs
+    tally["mood"] += mind.mood
+    tally["trust"] += mind.trust
     tally["hungry"] += int(sensed.raw_needs[0] > 0.8)
     for event in sensed.events:
         tally["events"][event["e"]] = tally["events"].get(event["e"], 0) + 1
@@ -65,11 +71,12 @@ def report(tally, t, seconds, keeper, mind) -> dict:
         "t": t, "modes": tally["modes"],
         "pay": {k: round(v / n, 4) for k, v in tally["pay"].items()},
         "needs": [round(float(v), 3) for v in tally["needs"] / n],
+        "mood": round(tally["mood"] / n, 3), "trust": round(tally["trust"] / n, 3),
         "hungry_share": round(tally["hungry"] / n, 3), "events": tally["events"],
         "said": tally["said"], "speak": tally["speak"], "lie_share": round(tally["lie"] / n, 3),
         "focus_share": round(tally["focus"] / n, 3), "named": keeper.named,
-        "keeper": {"answered": keeper.answered, "hand": keeper.shown, "came": keeper.came,
-                   "comforted": keeper.comforted},
+        "keeper": {"temper": keeper.temper, "answered": keeper.answered, "hand": keeper.shown,
+                   "came": keeper.came, "comforted": keeper.comforted, **keeper.count},
         "words": int(len(mind.repertoire.words())),
         "as_mother": {doing: [round(float(v), 2) for v in same / max(1, n_)] + [n_]
                       for doing, (same, n_) in tally["doing"].items()},
@@ -92,7 +99,10 @@ def life(a) -> None:
     mind = Mind(brain, room, seed=a.seed, **json.loads(a.genes))
     mind.move(room)
     mother = Mother(a.seed, **json.loads(a.mother))
-    keeper = Keeper(room, mind, a.seed, **json.loads(a.keeper))
+    drawn = np.random.default_rng((a.seed, 41))
+    temper = str(drawn.choice(["kind", "mixed", "rough"], p=[0.5, 0.3, 0.2]))
+    mind.trust = float(drawn.uniform(0.05, 0.95)) if a.trust < 0.0 else a.trust
+    keeper = Keeper(room, mind, a.seed, **{"temper": temper, **json.loads(a.keeper)})
     tricks = [t for t in a.tricks.split(",") if t]
     trainer = None if not tricks else Trainer(
         room, mind, keeper.words, {**{len(KINDS) + k: t for k, t in enumerate(tricks)},
@@ -111,6 +121,7 @@ def life(a) -> None:
             mind.move(room)
             keeper.room = room
             keeper.hand, keeper.coming, keeper.stroking = None, 0, 0
+            keeper.doing = keeper.toy = keeper.asked = None
             if trainer is not None:
                 trainer.room = room
             sensed = room.moment()
@@ -163,6 +174,8 @@ if __name__ == "__main__":
     p.add_argument("--save", action="store_true", help="save the brain at the end")
     p.add_argument("--no-rows", action="store_true")
     p.add_argument("--day", type=float, default=30.0)
+    p.add_argument("--trust", type=float, default=-1.0,
+                   help="the trust the life begins at; under 0 it is drawn from the seed")
     p.add_argument("--toys", type=int, default=3)
     p.add_argument("--room-every", type=int, default=3000)
     p.add_argument("--tricks", default="", help="tricks a trainer teaches with treats, such as lie,hop")

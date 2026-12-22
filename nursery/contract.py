@@ -37,6 +37,19 @@ def adapted(code) -> np.ndarray:
     return (x / norm if norm > 1e-9 else np.zeros_like(x)).reshape(1, EAR.width)
 
 
+def keyed(code) -> np.ndarray:
+    """What two utterances are compared by, `(width,)`: the code as the brain takes it with
+    each frame's mean over its bands taken out as well, at unit length. A frame's level is what
+    a room lays on the first and last frames of a word; with it gone two words are taken for
+    one less often (on the word table 0.3 pairs of 100 at a cosine of 0.75, against 0.5 with
+    the band means out alone, and two takes of one word are split in 9 pairs of 100 against 15)."""
+    x = np.asarray(code, dtype=float).reshape(EAR.frames, EAR.bands)
+    x = x - x.mean(axis=0, keepdims=True)
+    x = x - x.mean(axis=1, keepdims=True)
+    norm = float(np.linalg.norm(x))
+    return (x / norm if norm > 1e-9 else np.zeros_like(x)).reshape(EAR.width)
+
+
 def sounded(code) -> np.ndarray:
     """A code the brain gives as the voice takes it, `(1, width)`: `adapted` undone up to the
     level a band, which is the voice's own."""

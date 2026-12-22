@@ -1,9 +1,10 @@
 """The repertoire: the few heard sounds a Mochi takes up as words of its own.
 
 Every utterance that reaches the ear leaves a trace. An utterance like an earlier one (cosine
-`agree` between their codes as the brain takes them, `contract.adapted`: on the word table 24
-words heard 400 times leave 23 traces) deepens that trace by one and moves it toward the new
-take; every other trace fades by `fade`. At each hearing the trace heard may be taken up as a word, with a
+`agree` between their keys, `contract.keyed`: on the word table, of 24 words heard 40 times
+each in mixed order, 94 hearings of 100 fall into the largest trace of their word and 3 into a
+trace of another word) deepens that trace by one and moves it toward the new take; every other
+trace fades by `fade`. At each hearing the trace heard may be taken up as a word, with a
 chance of `take` times its depth squared: a sound heard once is taken up once in ten thousand
 hearings, and a sound heard thirty times in a row has been taken up by then in three lives of
 five. A word taken up stays. The repertoire holds `most` words; a deeper trace taken up after that replaces the
@@ -17,32 +18,38 @@ from __future__ import annotations
 
 import numpy as np
 
+from contract import keyed
+
 
 class Repertoire:
-    def __init__(self, width: int, seed: int = 0, agree: float = 0.65, fade: float = 0.995,
+    def __init__(self, width: int, seed: int = 0, agree: float = 0.75, fade: float = 0.995,
                  take: float = 0.0001, most: int = 12, traces: int = 64) -> None:
         self.width, self.agree, self.fade, self.take = int(width), agree, fade, take
         self.most, self.traces = int(most), int(traces)
         self.rng = np.random.default_rng((seed, 77))
-        self.codes = np.zeros((0, self.width))
+        self.codes = np.zeros((0, self.width))     # each trace as the brain takes it
+        self.keys = np.zeros((0, self.width))      # and as it is compared (`contract.keyed`)
         self.depth = np.zeros(0)
         self.word = np.zeros(0, dtype=bool)
         self.heard = 0
+        self.last: int | None = None    # the trace of the last utterance heard
+        self.follow: list = []          # memories kept trace by trace (`recall.py`)
 
     def _like(self, code: np.ndarray) -> int | None:
         """The trace like `code`, None where none is."""
         if not len(self.codes):
             return None
-        norm = float(np.linalg.norm(code))
-        if norm < 1e-12:
+        key = keyed(code)
+        if not key.any():
             return None
-        cosine = (self.codes @ code) / (np.linalg.norm(self.codes, axis=1) * norm + 1e-12)
+        cosine = (self.keys @ key) / (np.linalg.norm(self.keys, axis=1) + 1e-12)
         k = int(cosine.argmax())
         return k if cosine[k] >= self.agree else None
 
     def hear(self, code: np.ndarray) -> bool:
         """One utterance heard. Gives whether it was taken up as a word at this hearing."""
         code = np.asarray(code, dtype=float).reshape(-1)
+        self.last = None
         if not code.any():
             return False
         self.heard += 1
@@ -55,15 +62,22 @@ class Repertoire:
                     return False
                 gone = int(spare[self.depth[spare].argmin()])
                 keep = np.arange(len(self.codes)) != gone
-                self.codes, self.depth, self.word = (self.codes[keep], self.depth[keep],
-                                                     self.word[keep])
+                self.codes, self.keys, self.depth, self.word = (
+                    self.codes[keep], self.keys[keep], self.depth[keep], self.word[keep])
+                for memory in self.follow:
+                    memory.gone(gone)
             self.codes = np.concatenate([self.codes, code[None]])
+            self.keys = np.concatenate([self.keys, keyed(code)[None]])
             self.depth = np.append(self.depth, 1.0)
             self.word = np.append(self.word, False)
             k = len(self.codes) - 1
+            for memory in self.follow:
+                memory.new()
         else:
             self.depth[k] += 1.0
             self.codes[k] += (code - self.codes[k]) / self.depth[k]
+            self.keys[k] += (keyed(code) - self.keys[k]) / self.depth[k]
+        self.last = k
         if self.word[k] or self.rng.random() >= min(1.0, self.take * self.depth[k] ** 2):
             return False
         words = np.flatnonzero(self.word)
@@ -94,11 +108,12 @@ class Repertoire:
     # -- what a saved Mochi keeps
 
     def arrays(self) -> dict:
-        return {"codes": self.codes, "depth": self.depth, "word": self.word,
+        return {"codes": self.codes, "keys": self.keys, "depth": self.depth, "word": self.word,
                 "heard": np.array(self.heard)}
 
     def restore(self, arrays: dict) -> None:
         self.codes = np.asarray(arrays["codes"], dtype=float).reshape(-1, self.width)
+        self.keys = np.asarray(arrays["keys"], dtype=float).reshape(-1, self.width)
         self.depth = np.asarray(arrays["depth"], dtype=float)
         self.word = np.asarray(arrays["word"], dtype=bool)
         self.heard = int(arrays["heard"])

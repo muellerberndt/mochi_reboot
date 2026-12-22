@@ -23,7 +23,26 @@ mother). A scene places the body and the things, sets the needs, and counts an e
   command     a word it never heard, and a treat when it calls (or lies down, or hops) within
               2.5 s of the word: does the trick follow the word more often than a second word
               that is never paid, and than no word? The control gets no treat.
+  tape        a word that holds a tape (a hop in its second stretch; in three more lives a
+              call, lying down, a turn to the left): does the act follow the word? The controls
+              are a word it never heard, and the same word at a trust of 0.1.
+  fetched     a ball and a block lie apart and the word of one of them is said (the block's
+              and the ball's in turn): does it reach that one first? The controls are a word
+              it never heard and no word, counted on the same one.
+  called      it saw the hand 1.5 m away, was turned from it, and a ball lies before it. A
+              word it never heard is said: does it come to the hand, at a trust of 0.9 and at
+              a trust of 0.1? The control says no word.
+  shy         lonely, and the hand comes toward it at 0.3 m a second: does the hand get to
+              touch it, at a trust of 0.1 and at a trust of 0.9?
+  tamed       it begins at a trust of 0.1 and lonely, and the hand rests 1 m before it: the
+              trust it reaches, and the moment it first comes to the hand. The control holds
+              its trust at 0.1.
+  moods       held at a mood of 0.9 and at a mood of 0.15 in the same room: hops, calls and
+              metres walked.
   day         a stretch of ordinary life: meals, sleep, play, pay.
+
+`--mother` lets the mother's answers move the body in every scene: her own counts, which a
+brain taught from her rows can reach and no more.
 """
 from __future__ import annotations
 
@@ -34,16 +53,18 @@ import time
 import numpy as np
 from cadence import Brain
 
-from contract import FLOOR, KIND, KINDS, adapted, look_rows
+from contract import FLOOR, KIND, KINDS, SLOT, SLOTS, adapted, look_rows
 from flat import Flat
-from keeper import Keeper, Trainer, Words
+from keeper import RESTING, Keeper, Trainer, Words
 from mind import Mind
 from mother import Mother
+from recall import BIN, BINS, STARTS
 
 STAY = np.array([1, 1, 0, 1, 0, 0])
 MODE = ["alone"]    # how the brain lives a test: "alone" learns from its pay, "free" learns nothing
 GENES: dict = {}    # the mind's genes of a run
 RETUNE: dict = {}   # settings of the brain changed after loading
+MOTHER: list = []   # with a mother in it, her answers move the body
 
 
 def scene(seed: int, hunger: float = 0.3, tiredness: float = 0.2) -> Flat:
@@ -76,7 +97,10 @@ def live(mind: Mind, room: Flat, moments: int, until=None, hold: bool = False,
     sensed = room.moment()
     for t in range(moments):
         mind.sense(sensed)
-        mind.decide(MODE[0])
+        if MOTHER:
+            mind.decide("led", MOTHER[0].shown(mind, sensed))
+        else:
+            mind.decide(MODE[0])
         if hold:
             room.act(STAY)
         if each is not None:
@@ -104,8 +128,8 @@ def fresh(path: str, seed: int):
 def quiet_keeper(room, mind, seed: int) -> Keeper:
     """A keeper who fills the bowl and does nothing else."""
     never = 10 ** 9
-    return Keeper(room, mind, seed, naming=0.0, toy_every=never, bowl_every=never,
-                  hand_every=never)
+    return Keeper(room, mind, seed, toy_every=never, bowl_every=never, hand_every=never,
+                  ask_every=(never, never + 1), tricks=0, names=0)
 
 
 def eats(path, trials, hunger=0.8, moments=300):
@@ -324,6 +348,206 @@ def command(path, trick: str, treats: bool, moments=6000):
     return trainer.rates(trick)
 
 
+TAPED = {"hop": (SLOT["hop"], 1), "speak": (SLOT["voice"], 1), "lie": (SLOT["lie"], 1),
+         "left": (SLOT["turn"], 2)}
+
+
+def taped(act: str, first: int = 1, last: int = 2) -> np.ndarray:
+    """A tape of a resting body with `act` in its stretches `first` to `last`."""
+    answers = np.tile(RESTING, (4, 1))
+    slot, answer = TAPED[act]
+    answers[first:last + 1, slot] = answer
+    tape = np.zeros((BINS, sum(SLOTS)))
+    for b in range(len(answers)):
+        tape[b, STARTS + answers[b]] = 1.0
+    return tape
+
+
+def lay_word(mind: Mind, said: Words, word: int) -> int:
+    """The trace of a word laid into the memory as heard once."""
+    mind.repertoire.hear(adapted(said.mean(word)).reshape(-1))
+    return int(mind.repertoire.last)
+
+
+def tape(path, act: str, trust: float = 0.9, askings: int = 8):
+    brain, mind = fresh(path, 0)
+    room = scene(1000)
+    room.furnish(2)
+    mind.move(room)
+    mind.gene["heart"] = False          # the trust is held
+    mind.trust, mind.mood = trust, 0.5
+    keeper = quiet_keeper(room, mind, 1000)
+    said = Words(1000)
+    known, never = len(KINDS), len(KINDS) + 1
+    mind.recall.teach(lay_word(mind, said, known), taped(act), 0.9, 20)
+    trainer = Trainer(room, mind, said, {}, seed=1000)
+    rng = np.random.default_rng(1000)
+    done = {"known": [], "never": [], "none": []}
+    state = {"what": None, "left": 0, "did": False, "wait": 40, "turned": 0}
+
+    def each(sensed):
+        keeper.moment(sensed)
+        acts = trainer.did(sensed)
+        state["turned"] = state["turned"] + 1 if int(mind.view["answers"][SLOT["turn"]]) == 2 else 0
+        did = act in acts if act != "left" else state["turned"] >= 6
+        if state["what"] is not None:
+            state["did"] |= did
+            state["left"] -= 1
+            if state["left"] <= 0:
+                done[state["what"]].append(state["did"])
+                state["what"] = None
+                state["wait"] = int(rng.integers(50, 90))
+            return
+        state["wait"] -= 1
+        if state["wait"] <= 0 and sensed.body[5] < 0.5 and mind.heard is None:
+            state["what"] = ("known", "never", "none")[len(sum(done.values(), [])) % 3]
+            state["left"], state["did"], state["turned"] = BIN * BINS, False, 0
+            if state["what"] != "none":
+                mind.hear(said.take(known if state["what"] == "known" else never))
+                mind.recall.wanted = None       # the hand is not in the room: nothing to come to
+
+    live(mind, room, askings * 3 * 95, each=each)
+    return {k: [int(sum(v)), len(v)] for k, v in done.items()}
+
+
+def fetched(path, how: str, trials: int):
+    brain, mind = fresh(path, 0)
+    said = Words(1100)
+    first = {"the one": 0, "the other": 0, "neither": 0}
+    for k in range(trials):
+        room = scene(1100 + k)
+        room.at = np.array([FLOOR[0] / 2.0, 0.5])
+        room.heading = float(np.pi / 2.0)
+        side = 1.0 if (k // 2) % 2 else -1.0
+        block = room.add("block", room.at + np.array([side * 0.9, 1.3]), hue=2.0)
+        ball = room.add("ball", room.at + np.array([-side * 0.9, 1.3]), hue=0.2)
+        one, other, kind = (block, ball, "block") if k % 2 == 0 else (ball, block, "ball")
+        mind.move(room)
+        mind.gene["heart"] = False
+        mind.trust, mind.mood = 0.9, 0.5
+        live(mind, room, 15, hold=True)             # it sees both
+        if how == "named":
+            mind.recall.call(lay_word(mind, said, KIND[kind]), KIND[kind])
+            mind.hear(said.take(KIND[kind]))
+        elif how == "never":
+            mind.hear(said.take(len(KINDS) + 3))
+            mind.recall.wanted = None               # the hand is not in the room
+        near = lambda i: i not in room.things or room.things[i].held or float(
+            np.linalg.norm(room.at - room.things[i].at)) < 0.32
+        when, _ = live(mind, room, 90, until=lambda s: near(one) or near(other))
+        first["neither" if when is None else "the one" if near(one) else "the other"] += 1
+    return first
+
+
+def called(path, trust: float, word: bool, trials: int, moments: int = 90):
+    brain, mind = fresh(path, 0)
+    said = Words(1200)
+    came, nearest = 0, []
+    for k in range(trials):
+        room = scene(1200 + k)
+        rng = np.random.default_rng(1200 + k)
+        room.at = np.array([FLOOR[0] / 2.0, FLOOR[1] / 2.0])
+        room.heading = float(rng.uniform(-np.pi, np.pi))
+        place = ahead_of(room, 1.5, off=float(rng.uniform(-0.4, 0.4)))
+        mind.move(room)
+        mind.gene["heart"] = False
+        mind.trust, mind.mood = trust, 0.5
+        room.message("hand", pos=place)
+        live(mind, room, 8, hold=True)              # it sees the hand
+        room.heading = float(room.heading + np.pi)  # is turned from it
+        room.add("ball", ahead_of(room, 1.0), hue=0.2)
+        live(mind, room, 6, hold=True)              # and sees a ball before it
+        room.need[3] = 0.1                          # no loneliness draws it to the hand
+        if word:
+            mind.hear(said.take(len(KINDS) + 4))
+        least = [9.0]
+
+        def each(_):
+            least[0] = min(least[0], float(np.linalg.norm(room.at - place)))
+
+        when, _ = live(mind, room, moments, each=each,
+                       until=lambda s: float(np.linalg.norm(room.at - place)) < 0.35)
+        came += when is not None
+        nearest.append(round(least[0], 2))
+    return {"came": came, "trials": trials, "nearest": nearest}
+
+
+def shy(path, trust: float, trials: int, moments: int = 100):
+    brain, mind = fresh(path, 0)
+    touched, least = 0, []
+    for k in range(trials):
+        room = scene(1300 + k)
+        room.at = np.array([FLOOR[0] / 2.0, FLOOR[1] / 2.0])
+        rng = np.random.default_rng(1300 + k)
+        room.heading = float(rng.uniform(-np.pi, np.pi))
+        hand = ahead_of(room, 1.4)
+        mind.move(room)
+        mind.gene["heart"] = False
+        mind.trust, mind.mood = trust, 0.5
+        nearest = [9.0]
+
+        def each(_):
+            to = room.at - hand
+            far = float(np.linalg.norm(to))
+            hand[:] = np.clip(hand + min(0.03, far) * to / max(far, 1e-9), 0.1,
+                              np.array(FLOOR) - 0.1)
+            room.message("hand", pos=hand)
+            nearest[0] = min(nearest[0], float(np.linalg.norm(room.at - hand)))
+            room.need[3] = 0.7
+
+        room.message("hand", pos=hand)
+        live(mind, room, moments, each=each)
+        touched += nearest[0] < 0.35
+        least.append(round(nearest[0], 2))
+    return {"touched": touched, "trials": trials, "nearest": least}
+
+
+def tamed(path, held: bool, moments: int = 600):
+    brain, mind = fresh(path, 0)
+    room = scene(1400)
+    room.at = np.array([1.2, FLOOR[1] / 2.0])
+    room.heading = 0.0
+    hand = room.at + np.array([1.0, 0.0])
+    mind.move(room)
+    mind.gene["heart"] = not held
+    mind.trust = 0.1
+    room.message("hand", pos=hand)
+    trace, first = [], [None]
+    t = [0]
+
+    def each(_):
+        t[0] += 1
+        room.need[:] = [0.2, 0.2, 0.2, 0.7, 0.0]       # lonely, and nothing else presses
+        if first[0] is None and float(np.linalg.norm(room.at - hand)) < 0.35:
+            first[0] = t[0]
+        if t[0] % 100 == 0:
+            trace.append(round(float(mind.trust), 2))
+
+    live(mind, room, moments, each=each)
+    return {"trust_every_100": trace, "first_at_the_hand": first[0]}
+
+
+def moods(path, mood: float, moments: int = 400):
+    brain, mind = fresh(path, 0)
+    room = scene(1500)
+    room.add("bowl")
+    room.add("bed")
+    mind.move(room)
+    mind.gene["heart"] = False
+    mind.mood, mind.trust = mood, 0.5
+    tally = {"calls": 0, "path": 0.0, "last": room.at.copy()}
+
+    def each(_):
+        tally["calls"] += int(mind.said is not None)
+        tally["path"] += float(np.linalg.norm(room.at - tally["last"]))
+        tally["last"] = room.at.copy()
+        room.need[:] = [0.2, 0.2, 0.2, 0.2, 0.0]        # the needs are held too
+
+    _, events = live(mind, room, moments, each=each)
+    return {"hops": sum(e["e"] == "hopped" for e in events), "calls": tally["calls"],
+            "metres": round(tally["path"], 1)}
+
+
 def day(path, moments=3000):
     brain, mind = fresh(path, 0)
     room = scene(700)
@@ -382,6 +606,15 @@ TESTS = {
     "command": lambda p, n: {"speak": command(p, "speak", True),
                              "speak_no_treats": command(p, "speak", False),
                              "lie": command(p, "lie", True), "hop": command(p, "hop", True)},
+    "tape": lambda p, n: {**{act: tape(p, act) for act in TAPED},
+                          "hop_at_trust_0.1": tape(p, "hop", trust=0.1)},
+    "fetched": lambda p, n: {how: fetched(p, how, n) for how in ("named", "never", "none")},
+    "called": lambda p, n: {"trust_0.9": called(p, 0.9, True, n),
+                            "trust_0.1": called(p, 0.1, True, n),
+                            "no_word": called(p, 0.9, False, n)},
+    "shy": lambda p, n: {"trust_0.1": shy(p, 0.1, n), "trust_0.9": shy(p, 0.9, n)},
+    "tamed": lambda p, n: {"lived": tamed(p, False), "trust_held": tamed(p, True)},
+    "moods": lambda p, n: {"mood_0.9": moods(p, 0.9), "mood_0.15": moods(p, 0.15)},
     "day": lambda p, n: day(p),
 }
 
@@ -395,8 +628,11 @@ if __name__ == "__main__":
     p.add_argument("--retune", default="{}", help="settings of the brain changed after loading, as JSON")
     p.add_argument("--mode", default="alone", choices=["alone", "free"],
                    help="free: the brain acts as it would and learns nothing")
+    p.add_argument("--mother", action="store_true", help="the mother's answers move the body")
     a = p.parse_args()
     MODE[0] = a.mode
+    if a.mother:
+        MOTHER.append(Mother(0))
     GENES.update(json.loads(a.genes))
     RETUNE.update(json.loads(a.retune))
     chosen = [n for n in a.only.split(",") if n] or list(TESTS)

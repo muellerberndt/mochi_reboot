@@ -75,7 +75,8 @@ def school(a) -> None:
                     "--held", os.path.join(a.out, "held_*", "life_*", "rows.npz"),
                     "--out", taught, "--log", os.path.join(a.out, f"class_{k}.log"),
                     "--epochs", str(epochs[k]), "--batch", str(a.batch),
-                    "--balance", str(a.balance), "--eta", etas[min(k, len(etas) - 1)],
+                    "--balance", str(a.balance), "--habits", str(a.habits),
+                    "--eta", etas[min(k, len(etas) - 1)],
                     "--keep", a.keep,
                     "--seed", str(a.seed + k), "--size", a.size, "--compose", a.compose,
                     "--retune", a.retune, "--report-every", str(a.report_every)]
@@ -128,6 +129,7 @@ if __name__ == "__main__":
     p.add_argument("--epochs", default="2,1,1,1", help="the classroom's passes after each round")
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--balance", type=float, default=0.75)
+    p.add_argument("--habits", type=float, default=0.75)
     p.add_argument("--eta", default="0.003,0.001;0.001;0.0005;0.0003",
                    help="the lesson's step for each pass of a classroom, the rounds apart by ';'")
     p.add_argument("--most", type=int, default=0, help="the classroom teaches from a sample of this many rows")

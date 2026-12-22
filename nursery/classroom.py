@@ -10,7 +10,10 @@ that habit's answers, and it answers every moment with the most recent ones (`RE
 A row is drawn more often the more seldom the answers it shows (`--balance`): its chance grows
 with the inverse share of its most seldom answer among a slot's answers, raised to that power (0
 draws every row alike, 1 draws every answer of a slot equally often). Taking the food is shown at
-one moment in a hundred, and rows drawn alike teach the brain to hold its mouth still.
+one moment in a hundred, and rows drawn alike teach the brain to hold its mouth still. A row is
+also drawn more often the more seldom the habit it shows (`--habits`, the same power on the
+inverse share of the habit among the habits): fleeing a hand is one moment in a hundred, and its
+answers are as common as walking.
 `--eta` gives the lesson's step for each pass, the bias step a tenth of it. With `--rest` every
 lesson starts from rest; without it a lesson's rows start from the activity the lesson before
 left, as a moment of a life starts from the moment before.
@@ -68,15 +71,21 @@ def score(brain, data: dict, most: int = 3000, seed: int = 0) -> dict:
             "mark": round(float(np.mean(marks)), 4)}
 
 
-def chances(labels: np.ndarray, balance: float) -> np.ndarray:
+def chances(labels: np.ndarray, balance: float, doing: np.ndarray | None = None,
+            habits: float = 0.0) -> np.ndarray:
     """Each row's chance to be drawn: the inverse share of its most seldom answer among its
     slot's answers (1 for an answer as frequent as a slot's answers on average, or more
-    frequent), raised to `balance`."""
+    frequent), raised to `balance`, times the same of its habit among the habits, raised to
+    `habits`."""
     seldom = np.ones(len(labels))
     for s, width in enumerate(SLOTS):
         share = np.bincount(labels[:, s], minlength=width) / len(labels)
         seldom = np.maximum(seldom, 1.0 / np.maximum(width * share[labels[:, s]], 1e-9))
     chance = seldom ** balance
+    if doing is not None and habits > 0.0:
+        names, which, counts = np.unique(doing, return_inverse=True, return_counts=True)
+        share = counts / len(doing)
+        chance = chance * np.maximum(1.0, 1.0 / (len(names) * share[which])) ** habits
     return chance / chance.sum()
 
 
@@ -93,7 +102,7 @@ def classroom(a) -> None:
     data = load(a.rows, most=a.most or None, seed=a.seed)
     held = load(a.held) if a.held else None
     n = len(data["labels"])
-    chance = chances(data["labels"], a.balance)
+    chance = chances(data["labels"], a.balance, data["doing"], a.habits)
     etas = [float(v) for v in a.eta.split(",") if v]
     rng = np.random.default_rng(a.seed)
     log = open(a.log, "a") if a.log else None
@@ -152,6 +161,8 @@ if __name__ == "__main__":
     p.add_argument("--epochs", type=int, default=2)
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--balance", type=float, default=0.5)
+    p.add_argument("--habits", type=float, default=0.0,
+                   help="the power a row's chance grows by with the rarity of its habit")
     p.add_argument("--eta", default="", help="the lesson's step for each pass, such as 0.003,0.001")
     p.add_argument("--most", type=int, default=0, help="teach from a sample of this many rows")
     p.add_argument("--report-every", type=int, default=200)
