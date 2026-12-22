@@ -12,14 +12,18 @@ The Python here is the reference for the Rust mind the page runs (`mind/`). One 
    the brain's bound records (`brain.say`).
 
 Nothing here chooses an action. The ring is a fixed read of the map in the body's frame; the
-gene `ring=False` leaves it silent, for a brain that reads the map's own sense alone.
+gene `ring=False` leaves it silent, for a brain that reads the map's own sense alone. A brain
+composed with the tuned coding takes every reading on tuned cells and the ring by kind (for
+each kind the map holds, where its nearest thing lies); one composed with the plain coding
+takes the room's readings side by side and the ring by bearing.
 """
 from __future__ import annotations
 
 import numpy as np
 
-from contract import (ANSWER, BEARINGS, EAR, FLOOR, LOOK, PER_BEARING, READINGS, SENSES, SLOT,
-                      SLOTS, SPEC, look_read, look_rows, wrap)
+from contract import (ANSWER, BEARINGS, EAR, FLOOR, KINDS, LOOK, PER_BEARING, READINGS,
+                      RING_BEARING, RING_NEAR, RING_PER_KIND, SENSES, SLOT, SLOTS, SPEC, TUNED,
+                      along, around, body_tuned, look_read, look_rows, rays_tuned, wrap)
 
 GENES = {
     "ring": True,          # the map read in the body's frame
@@ -40,10 +44,13 @@ class Mind:
             raise ValueError(f"no gene {sorted(unknown)[0]!r}")
         self.gene = {**GENES, **genes}
         self.brain, self.room, self.home = brain, room, brain.space
+        ring = brain.senses["ring"]
+        self.tuned = (ring.stop - ring.start) == TUNED["ring"]   # how this brain takes its senses
         room.watch(self.home.centers)
         self.heard: list | None = None      # an utterance on the ear and the moments it stays
         self.saying: np.ndarray | None = None
-        self.pending = False                # a sampled action awaits its outcome
+        # a sampled action awaits its outcome (a loaded brain may hold one)
+        self.pending = getattr(brain, "decision_id", None) is not None
         self.asleep_for = 0
         self.things: list = []              # the map's things in the body's frame
         self.attended: tuple = (None, False)  # the thing the eyes rest on; whether the focus chose it
@@ -99,6 +106,33 @@ class Mind:
                 ring[k, 9] = float(thing["seen"])
                 ring[k, 10] = float(np.clip(gain, 0.0, 1.0))
         return ring.reshape(1, -1)
+
+    def _ring_by_kind(self, things: list) -> np.ndarray:
+        """The map by kind in the body's frame: for each kind the nearest thing's bearing on
+        12 fields around the body, its nearness on 3 fields, and whether it is in view."""
+        ring = np.zeros((len(KINDS), RING_PER_KIND))
+        if not self.gene["ring"]:
+            return ring.reshape(1, -1)
+        nearest = np.full(len(KINDS), np.inf)
+        for thing in things:
+            k = thing["kind"]
+            if thing["distance"] < nearest[k]:
+                nearest[k] = thing["distance"]
+                ring[k, :RING_BEARING] = around(thing["bearing"], RING_BEARING)
+                ring[k, RING_BEARING:RING_BEARING + RING_NEAR] = along(
+                    np.exp(-thing["distance"]), RING_NEAR)
+                ring[k, -1] = float(thing["seen"])
+        return ring.reshape(1, -1)
+
+    def _gaze_tuned(self, thing, focused: bool, head: float) -> np.ndarray:
+        gaze = np.zeros((1, TUNED["gaze"]))
+        gaze[0, 15:18] = along(head, 3, -1.31, 1.31)
+        if thing is not None:
+            gaze[0, :12] = around(thing["bearing"], 12)
+            gaze[0, 12:15] = along(np.exp(-thing["distance"]), 3)
+            gaze[0, 18] = float(focused)
+            gaze[0, 19] = float(thing["seen"])
+        return gaze
 
     def _attended(self, things: list, head: float) -> tuple[dict | None, bool]:
         """The thing the eyes rest on: the focus's thing, else the nearest thing in view
@@ -163,10 +197,13 @@ class Mind:
         pay = dict(sensed.pay, curiosity=curiosity)
         total = float(sum(pay.values()))
         observation = {
-            "ring": self._ring(things),
+            "ring": self._ring_by_kind(things) if self.tuned else self._ring(things),
             "eyes": SILENT_LOOK if thing is None else look_rows(thing["look"]),
-            "gaze": gaze, "rays": sensed.rays[None], "touch": sensed.touch[None],
-            "body": sensed.body[None], "needs": sensed.needs[None], "since": sensed.since[None],
+            "gaze": self._gaze_tuned(thing, focused, head) if self.tuned else gaze,
+            "rays": (rays_tuned(sensed.rays) if self.tuned else sensed.rays)[None],
+            "touch": sensed.touch[None],
+            "body": (body_tuned(sensed.body) if self.tuned else sensed.body)[None],
+            "needs": sensed.needs[None], "since": sensed.since[None],
             "ear": np.zeros((1, EAR.width)) if self.heard is None else self.heard[0],
         }
         if self.saying is not None:
@@ -177,11 +214,11 @@ class Mind:
         rest = True if asleep and self.asleep_for % self.gene["rest_every"] == 1 else None
         self.now = (observation, pay, total, rest, thing, at, heading)
 
-    def decide(self, mode: str = "alone", shown=None) -> np.ndarray:
+    def decide(self, mode: str = "alone", shown=None, weight: float = 1.0) -> np.ndarray:
         """The second half: the brain lives the moment. `mode` is "alone" (the brain acts and
         learns from its pay), "watched" (the same, and the moment's lesson is `shown`, one
-        answer a slot) or "shown" (`shown` moves the body and is the moment's lesson; -1 leaves
-        a slot to the brain)."""
+        answer a slot) or "shown" (`shown` moves the body and is the moment's lesson, at the
+        weight `weight`; -1 leaves a slot to the brain)."""
         brain, room = self.brain, self.room
         observation, pay, total, rest, thing, at, heading = self.now
         if mode == "shown":
@@ -190,7 +227,7 @@ class Mind:
                 brain.learn([total], [False], observation)
                 self.pending = False
             if (labels >= 0).any():
-                brain.lesson(observation, labels)
+                brain.lesson(observation, labels, weights=[float(weight)])
             own = np.asarray(brain.act(observation, greedy=True)).reshape(-1)
             answers = np.where(labels[0] >= 0, labels[0], own)
         elif mode == "watched":   # the outcome of its last act, the lesson, then its own act

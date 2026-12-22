@@ -6,8 +6,9 @@
 a lesson), "watched" (the young one acts and learns from its pay, and each moment is a lesson
 too) and "alone" (it acts and learns from its pay alone). `--wean` moments at the end are lived
 alone. The log (`log.jsonl`) holds one line every `--log-every` moments: the pay by part, the
-meals, the needs, how often the young one's own answers were the mother's, each region's
-share of the motor's teaching contrast, and the pace.
+meals, the needs, how often the young one's own answers were the mother's (`agree_by`: its
+sampled answers when it acts; `before_by`: its best answer before a lesson, by the habit the
+mother shows), each region's share of the motor's teaching contrast, and the pace.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from contract import SLOT
 from flat import Flat
 from keeper import Keeper
 from mind import Mind
-from mother import Mother
+from mother import Mother, weight_of
 
 
 def plan_of(text: str) -> list[tuple[str, int]]:
@@ -47,7 +48,7 @@ def mode_at(t: int, plan: list[tuple[str, int]]) -> str:
 
 def school(a) -> dict:
     os.makedirs(a.out, exist_ok=True)
-    brain = compose(a.seed, a.size, **json.loads(a.brain))
+    brain = compose(a.seed, a.size, a.coding, **json.loads(a.brain))
     if json.loads(a.retune):
         brain.retune(**json.loads(a.retune))
     room = Flat(a.seed, day=a.day)
@@ -71,7 +72,12 @@ def school(a) -> dict:
         mode = "alone" if t >= a.moments - a.wean else mode_at(t, plan)
         mind.sense(sensed)
         shown = mother.shown(mind, sensed)
-        answers = mind.decide(mode, None if mode == "alone" else shown)
+        if mode == "shown" and t % a.probe_every == 0:   # its own answer before the lesson
+            own = np.asarray(brain.predict(mind.now[0])).reshape(-1)
+            by = tally["before"].setdefault(mother.doing, [np.zeros(6), 0])
+            by[0] += own == shown
+            by[1] += 1
+        answers = mind.decide(mode, None if mode == "alone" else shown, weight_of(shown, a.rare))
         keeper.moment(sensed)
         count(tally, mind, sensed, answers, shown, mode, mother.doing)
         if mode != "alone":
@@ -93,7 +99,7 @@ def school(a) -> dict:
 def fresh() -> dict:
     return {"n": 0, "pay": {}, "needs": np.zeros(5), "hungry": 0, "events": {}, "agree": np.zeros(6),
             "judged": 0, "modes": {}, "said": 0, "doing": {}, "focus": 0, "speak": 0, "lie": 0,
-            "credit": {}, "lessons": 0}
+            "credit": {}, "lessons": 0, "before": {}}
 
 
 def credit(tally, brain) -> None:
@@ -146,6 +152,8 @@ def report(tally, t, seconds, mother, keeper) -> dict:
         "focus_share": round(tally["focus"] / n, 3), "named": keeper.named,
         "agree_by": {doing: [round(float(v), 2) for v in same / max(1, n_)] + [n_]
                      for doing, (same, n_) in tally["doing"].items()},
+        "before_by": {doing: [round(float(v), 2) for v in same / max(1, n_)] + [n_]
+                      for doing, (same, n_) in tally["before"].items()},
         "lessons": tally["lessons"],
         "credit_share": {k: round(v / max(1, tally["lessons"]), 5)
                          for k, v in tally["credit"].items()},
@@ -158,6 +166,7 @@ if __name__ == "__main__":
     p.add_argument("--out", required=True)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--size", default="standard")
+    p.add_argument("--coding", default="tuned", choices=["tuned", "plain"])
     p.add_argument("--moments", type=int, default=20000)
     p.add_argument("--wean", type=int, default=0)
     p.add_argument("--plan", default="shown:800,alone:200")
@@ -170,4 +179,6 @@ if __name__ == "__main__":
     p.add_argument("--brain", default="{}", help="genes of the composition, as JSON")
     p.add_argument("--mother", default="{}", help="the mother's settings, as JSON")
     p.add_argument("--retune", default="{}", help="settings changed after composing, as JSON")
+    p.add_argument("--rare", type=float, default=4.0, help="the weight of a lesson that shows a seldom answer")
+    p.add_argument("--probe-every", type=int, default=4, help="shown moments between two reads of its own answer")
     school(p.parse_args())

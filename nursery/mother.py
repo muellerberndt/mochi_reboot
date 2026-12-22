@@ -139,3 +139,12 @@ class Mother:
 def bearing_to(at: np.ndarray, heading: float, place: np.ndarray) -> float:
     to = np.asarray(place, dtype=float) - at
     return wrap(float(np.arctan2(to[1], to[0])) - heading)
+
+
+def weight_of(shown: np.ndarray, rare: float) -> float:
+    """A lesson's weight: `rare` where it shows an answer that is seldom the right one (a
+    turn, a hop, taking or letting go, speaking, lying down), else 1. Without it a young brain
+    settles on each slot's most frequent answer."""
+    seldom = (shown[1] != NONE or shown[2] == 1 or shown[3] != HOLD or shown[4] == SPEAK
+              or shown[5] == DOWN)
+    return float(rare) if seldom else 1.0

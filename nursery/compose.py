@@ -9,7 +9,7 @@ import argparse
 from cadence import Brain
 from cadence.space.map import Map
 
-from contract import CELLS, KINDS, LOOK, PLANE, SENSES, SLOTS
+from contract import CELLS, KINDS, LOOK, PLANE, SENSES, SLOTS, TUNED
 
 SIZES = {
     "small": {"modules": (96, 48, 48), "code": 192, "bound": 192},
@@ -18,15 +18,17 @@ SIZES = {
 }
 
 
-def compose(seed: int = 0, size: str = "standard", **genes) -> Brain:
+def compose(seed: int = 0, size: str = "standard", coding: str = "tuned", **genes) -> Brain:
     """A brain with every part Mochi uses: the senses by name, six action slots, a deep
     cortex taught through its apical side, the map of the room with learned physics and
     surprise, the brain's own surprise and focus, records of bound moments with a voice in the
-    ear's format, a recall memory with consolidation at rest, arousal and maturity."""
+    ear's format, a recall memory with consolidation at rest, arousal and maturity. `coding`
+    is how the senses are given: "tuned" (every reading on tuned cells, the ring by kind) or
+    "plain" (the room's readings side by side, the ring by bearing)."""
     home = Map(PLANE, CELLS, units=len(KINDS), values=LOOK.widths, physics=True, surprise=True,
                empty="near")
-    senses = {name: (LOOK.widths if name == "eyes" else width)
-              for name, width in SENSES.items()}
+    widths = {"tuned": TUNED, "plain": SENSES}[coding]
+    senses = {name: (LOOK.widths if name == "eyes" else width) for name, width in widths.items()}
     shape = SIZES[size]
     options = dict(
         senses=senses, actions=sum(SLOTS), slots=SLOTS, code=shape["code"],

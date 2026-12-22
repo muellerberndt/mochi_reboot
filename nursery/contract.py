@@ -86,3 +86,41 @@ def needs_read(sense: np.ndarray) -> np.ndarray:
 
 def wrap(angle: float) -> float:
     return float((angle + np.pi) % (2.0 * np.pi) - np.pi)
+
+
+# -- the senses as the brain takes them ("tuned"): every reading on tuned cells, the ring by
+# -- kind. `SENSES` above is the plain coding, the room's own readings side by side.
+
+RING_BEARING, RING_NEAR = 12, 3
+RING_PER_KIND = RING_BEARING + RING_NEAR + 1
+TUNED = {"ring": len(KINDS) * RING_PER_KIND, "eyes": SENSES["eyes"], "gaze": 20, "rays": 48,
+         "touch": SENSES["touch"], "body": 42, "needs": SENSES["needs"],
+         "since": SENSES["since"], "ear": SENSES["ear"]}
+
+
+def around(angle: float, cells: int) -> np.ndarray:
+    """An angle on `cells` bell-shaped fields around the circle, one field apart in width."""
+    centres = np.arange(cells) * 2.0 * np.pi / cells
+    off = (float(angle) - centres + np.pi) % (2.0 * np.pi) - np.pi
+    return np.exp(-0.5 * (off / (2.0 * np.pi / cells)) ** 2)
+
+
+def along(value: float, cells: int, low: float = 0.0, high: float = 1.0) -> np.ndarray:
+    """A number on `cells` bell-shaped fields from `low` to `high`, one field apart in width."""
+    centres = np.linspace(low, high, cells)
+    return np.exp(-0.5 * ((float(np.clip(value, low, high)) - centres) / (centres[1] - centres[0])) ** 2)
+
+
+def body_tuned(body: np.ndarray) -> np.ndarray:
+    """The room's 16 body readings on tuned cells (42)."""
+    heading = float(np.arctan2(body[9] - 0.5, body[10] - 0.5))
+    last = np.zeros(7)
+    last[int(round(body[13] * 2))] = 1.0
+    last[3 + int(round(body[14] * 2))] = 1.0
+    last[6] = body[15]
+    return np.concatenate([along(body[0], 4), along(body[2], 3), along(body[3], 3), body[4:9],
+                           around(heading, 8), along(body[11], 6), along(body[12], 6), last])
+
+
+def rays_tuned(rays: np.ndarray) -> np.ndarray:
+    return np.concatenate([along(v, 3) for v in rays])
