@@ -6,7 +6,8 @@
 a lesson), "watched" (the young one acts and learns from its pay, and each moment is a lesson
 too) and "alone" (it acts and learns from its pay alone). `--wean` moments at the end are lived
 alone. The log (`log.jsonl`) holds one line every `--log-every` moments: the pay by part, the
-meals, the needs, how often the young one's own answers were the mother's, and the pace.
+meals, the needs, how often the young one's own answers were the mother's, each region's
+share of the motor's teaching contrast, and the pace.
 """
 from __future__ import annotations
 
@@ -47,6 +48,8 @@ def mode_at(t: int, plan: list[tuple[str, int]]) -> str:
 def school(a) -> dict:
     os.makedirs(a.out, exist_ok=True)
     brain = compose(a.seed, a.size, **json.loads(a.brain))
+    if json.loads(a.retune):
+        brain.retune(**json.loads(a.retune))
     room = Flat(a.seed, day=a.day)
     room.furnish(a.toys)
     mind = Mind(brain, room, **json.loads(a.genes))
@@ -70,7 +73,9 @@ def school(a) -> dict:
         shown = mother.shown(mind, sensed)
         answers = mind.decide(mode, None if mode == "alone" else shown)
         keeper.moment(sensed)
-        count(tally, mind, sensed, answers, shown, mode)
+        count(tally, mind, sensed, answers, shown, mode, mother.doing)
+        if mode != "alone":
+            credit(tally, brain)
         sensed = room.moment()
         if (t + 1) % a.log_every == 0:
             line = report(tally, t + 1, time.perf_counter() - started, mother, keeper)
@@ -87,10 +92,27 @@ def school(a) -> dict:
 
 def fresh() -> dict:
     return {"n": 0, "pay": {}, "needs": np.zeros(5), "hungry": 0, "events": {}, "agree": np.zeros(6),
-            "judged": 0, "modes": {}, "said": 0, "doing": {}, "focus": 0, "speak": 0, "lie": 0}
+            "judged": 0, "modes": {}, "said": 0, "doing": {}, "focus": 0, "speak": 0, "lie": 0,
+            "credit": {}, "lessons": 0}
 
 
-def count(tally, mind, sensed, answers, shown, mode) -> None:
+def credit(tally, brain) -> None:
+    """The lesson's teaching contrast in each region as a share of the motor's (the library's
+    `learning_credit_window` report): how much of a correction at the motor reaches the
+    region."""
+    last = getattr(brain, "last_learning", None) or {}
+    motor = float(last.get("demonstration_credit_motor_contrast", 0.0) or 0.0)
+    if motor <= 0.0:
+        return
+    tally["lessons"] += 1
+    for key, value in last.items():
+        if (key.startswith("demonstration_credit_") and key.endswith("_contrast")
+                and "voltage" not in key and "motor" not in key):
+            region = key[len("demonstration_credit_"):-len("_contrast")]
+            tally["credit"][region] = tally["credit"].get(region, 0.0) + float(value) / motor
+
+
+def count(tally, mind, sensed, answers, shown, mode, doing) -> None:
     tally["n"] += 1
     for part, value in mind.view["pay"].items():
         tally["pay"][part] = tally["pay"].get(part, 0.0) + float(value)
@@ -100,8 +122,12 @@ def count(tally, mind, sensed, answers, shown, mode) -> None:
         tally["events"][event["e"]] = tally["events"].get(event["e"], 0) + 1
     tally["modes"][mode] = tally["modes"].get(mode, 0) + 1
     if mode != "shown":
-        tally["agree"] += np.asarray(answers) == np.asarray(shown)
+        same = np.asarray(answers) == np.asarray(shown)
+        tally["agree"] += same
         tally["judged"] += 1
+        by = tally["doing"].setdefault(doing, [np.zeros(6), 0])
+        by[0] += same
+        by[1] += 1
     tally["said"] += int(mind.view["said"] is not None)
     tally["focus"] += int(mind.view["focus"] is not None)
     tally["speak"] += int(answers[SLOT["voice"]] == 1)
@@ -118,6 +144,11 @@ def report(tally, t, seconds, mother, keeper) -> dict:
         "agree": [round(float(v), 3) for v in tally["agree"] / max(1, tally["judged"])],
         "said": tally["said"], "speak": tally["speak"], "lie_share": round(tally["lie"] / n, 3),
         "focus_share": round(tally["focus"] / n, 3), "named": keeper.named,
+        "agree_by": {doing: [round(float(v), 2) for v in same / max(1, n_)] + [n_]
+                     for doing, (same, n_) in tally["doing"].items()},
+        "lessons": tally["lessons"],
+        "credit_share": {k: round(v / max(1, tally["lessons"]), 5)
+                         for k, v in tally["credit"].items()},
         "ms": round(1e3 * seconds / n, 1),
     }
 
@@ -138,4 +169,5 @@ if __name__ == "__main__":
     p.add_argument("--genes", default="{}", help="the mind's genes, as JSON")
     p.add_argument("--brain", default="{}", help="genes of the composition, as JSON")
     p.add_argument("--mother", default="{}", help="the mother's settings, as JSON")
+    p.add_argument("--retune", default="{}", help="settings changed after composing, as JSON")
     school(p.parse_args())

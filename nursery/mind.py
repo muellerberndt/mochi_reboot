@@ -46,6 +46,7 @@ class Mind:
         self.pending = False                # a sampled action awaits its outcome
         self.asleep_for = 0
         self.things: list = []              # the map's things in the body's frame
+        self.attended: tuple = (None, False)  # the thing the eyes rest on; whether the focus chose it
         self.view: dict = {}
         self.moments = 0
 
@@ -144,7 +145,7 @@ class Mind:
                           for s in sensed.seen],
                     lit=np.asarray(sensed.lit, dtype=bool))
         things = self.things = self._read_map(at, heading, sensed.seen)
-        thing, focused = self._attended(things, sensed.head)
+        thing, focused = self.attended = self._attended(things, sensed.head)
         head = float(sensed.head)
         turn_to = thing["bearing"] if focused else 0.0
         room.set_head(turn_to)

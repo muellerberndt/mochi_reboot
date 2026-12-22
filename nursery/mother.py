@@ -3,7 +3,9 @@
 She acts on what the young one's own mind holds (its map's things in its body's frame, its
 needs, its rays and touch) and knows the kinds, which the young one does not: it reads looks.
 She shows four habits: walk to food and eat when hungry, walk to the bed and lie down when
-tired, go to a thing it has not played with and handle it, and move about the room otherwise.
+tired, go to a thing and handle it, and move about the room otherwise. Which thing is the
+setting `play_by`: "memory" is a thing she has not seen it play with for long, "focus" is the
+thing its own focus rests on.
 She is used in the nursery alone. A pet in the page has no mother.
 """
 from __future__ import annotations
@@ -26,9 +28,12 @@ REACH, RADIUS = float(BODY["reach"]), float(BODY["radius"])
 
 class Mother:
     def __init__(self, seed: int = 0, echo: float = 0.15, play: int = 120,
-                 hungry: float = 0.5, tired: float = 0.7) -> None:
+                 hungry: float = 0.5, tired: float = 0.7, play_by: str = "memory") -> None:
+        if play_by not in ("memory", "focus"):
+            raise ValueError("play_by is 'memory' or 'focus'")
         self.rng = np.random.default_rng(seed)
         self.echo, self.play, self.hungry, self.tired = echo, play, hungry, tired
+        self.play_by = play_by
         self.played: dict = {}        # a thing's key: the moments spent on it
         self.resting = False
         self.carrying = 0
@@ -74,8 +79,12 @@ class Mother:
             self.resting = False
         food = [t for t in things if t["kind"] in EDIBLE]
         beds = [t for t in things if t["kind"] == KIND["bed"]]
-        fresh = [t for t in things if t["kind"] in TOYS
-                 and self.played.get(self._key(t), 0) < self.play]
+        if self.play_by == "focus":   # the thing its own focus rests on
+            thing, focused = mind.attended
+            fresh = [thing] if focused and thing is not None and thing["kind"] in TOYS else []
+        else:                         # a thing she has not seen it play with for long
+            fresh = [t for t in things if t["kind"] in TOYS
+                     and self.played.get(self._key(t), 0) < self.play]
         if self.resting:
             self.doing = "rest"
             bed = min(beds, key=lambda t: t["distance"]) if beds else None
