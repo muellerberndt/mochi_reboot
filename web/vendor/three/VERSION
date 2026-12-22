@@ -1,0 +1,12 @@
+three.js 0.188.0 (revision 188), MIT licence (see LICENSE beside this note).
+
+Source: the npm registry package three-0.188.0.tgz
+  https://registry.npmjs.org/three/-/three-0.188.0.tgz
+  integrity sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==
+
+Files taken unchanged from the package's build/ folder:
+  three.module.js   the WebGL renderer and the public exports
+  three.core.js     the core that three.module.js imports
+
+The page imports ./vendor/three/three.module.js as an ES module. Nothing else of three.js is used.
+To move to another release, replace both files and the LICENSE from one package and update this note.
