@@ -1,0 +1,266 @@
+{
+  "version": 1,
+  "about": "The contract between Mochi's room, its mind and the page. The room (world/), the mind (mind/) and the composition of the brain (nursery/) read this file. Widths are fixed here; a change of any width is a new version and a new brain.",
+  "room": {
+    "floor": [
+      4.0,
+      3.2
+    ],
+    "wall_height": 1.2,
+    "axes": "x to the right, y up, z toward the viewer; the floor is the plane y = 0 with x in [0, 4.0] and z in [0, 3.2]",
+    "map_plane": [
+      0.0,
+      4.0,
+      0.0,
+      3.2
+    ],
+    "map_cells": [
+      32,
+      26
+    ],
+    "gravity": -9.81
+  },
+  "clock": {
+    "physics_hz": 60,
+    "moment_hz": 10,
+    "note": "One moment of the brain every 6 physics steps. An action holds until the next one arrives. The room never waits for the brain."
+  },
+  "body": {
+    "radius": 0.12,
+    "mass": 1.0,
+    "top_speed": 0.9,
+    "turn_rate": 3.2,
+    "hop_height": 0.28,
+    "reach": 0.22,
+    "carry_mass": 0.35,
+    "eye_height": 0.14,
+    "field_of_view_deg": 150,
+    "sight_range": 5.0,
+    "head_turn_deg": 75
+  },
+  "kinds": [
+    "food",
+    "bowl",
+    "bed",
+    "ball",
+    "block",
+    "box",
+    "ramp",
+    "bell",
+    "mouse",
+    "lamp",
+    "lever",
+    "radio",
+    "hand",
+    "light",
+    "treat",
+    "other"
+  ],
+  "look": {
+    "about": "What the eye gives of one thing: 8 readings, each from 0 to 1. The room computes them from the thing's shape and material; no kind enters them.",
+    "readings": [
+      "hue_a",
+      "hue_b",
+      "light",
+      "size",
+      "round",
+      "tall",
+      "hollow",
+      "corners"
+    ],
+    "code": {
+      "hue_a": "0.5 + 0.5 * saturation * sin(hue angle)",
+      "hue_b": "0.5 + 0.5 * saturation * cos(hue angle)",
+      "light": "lightness",
+      "size": "bounding radius over 0.5 m, cut at 1",
+      "round": "roundness: 1 for a ball, 0 for a box",
+      "tall": "height over width, cut at 2, halved",
+      "hollow": "hollowness: the share of the bounding volume that is empty and open",
+      "corners": "corners over 8, cut at 1"
+    },
+    "width": 8,
+    "cells": 6,
+    "note": "The mind codes each reading on 6 tuned cells (the library's sense for things) for the map's values and for the eyes: 8 groups of 6 units, named as the readings."
+  },
+  "senses": {
+    "ring": {
+      "width": 132,
+      "about": "The remembered world in the body's frame: 12 bearings of 30 degrees, bearing 0 straight ahead, counted to the left. Each bearing holds the nearest thing the map keeps there: its look as the map holds it (8 readings, 0 to 1), nearness (1), seen at this moment (1), salience of the brain's focus on it (1). Filled from the brain's map by the mind, never from the room.",
+      "bearings": 12,
+      "per_bearing": 11
+    },
+    "eyes": {
+      "width": 48,
+      "about": "The thing the brain's focus rests on: its look, each of the 8 readings on 6 tuned cells, in fields named as the readings. Silent with no focus."
+    },
+    "gaze": {
+      "width": 8,
+      "about": "Where the head points in the body's frame, each value from 0 to 1: sine and cosine of the head's turn (2), sine and cosine of the focus's bearing (2), the focus held (1), the head on the focus (1), the focused thing seen at this moment (1), its nearness (1). A sine or cosine s is given as 0.5 + 0.5 s."
+    },
+    "rays": {
+      "width": 16,
+      "about": "Nearness of the nearest wall or thing along 16 horizontal rays from the body, ray 0 straight ahead, counted to the left. Nearness = exp(-distance / 1 m)."
+    },
+    "touch": {
+      "width": 12,
+      "about": "Contact in 8 sectors around the body (8), feet on the ground (1), a thing in the mouth (1), a stroke of the hand (1), a hard hit (1)."
+    },
+    "body": {
+      "width": 16,
+      "about": "Every value from 0 to 1; a signed quantity q with scale m is given as 0.5 + 0.5 * clip(q / m, -1, 1). Speed ahead (m = top speed), speed to the side (m = top speed), turn rate (m = turn rate), speed upward (m = 3 m/s), in the air (1), lying (1), mouth empty, holding, biting (3), sine and cosine of the heading in the room (2), place in the room x and z over the floor's size (2), the last drive, turn and voice answers as 0, 0.5, 1 (3)."
+    },
+    "needs": {
+      "width": 20,
+      "about": "Hunger, tiredness, boredom, loneliness, pain: each from 0 to 1 on 4 units with bell-shaped fields centred at 0, 1/3, 2/3 and 1 (width 1/3)."
+    },
+    "since": {
+      "width": 24,
+      "about": "Time since it ate, heard a voice, got a treat, was stroked, saw a new thing, woke: each on 4 units with bell-shaped fields over log10 of the seconds, centred at 0, 1, 2 and 3."
+    },
+    "ear": {
+      "width": 208,
+      "about": "The code of the last utterance heard, 16 frames of 13 cepstral values, held for 5 moments and zero otherwise."
+    }
+  },
+  "sense_order": [
+    "ring",
+    "eyes",
+    "gaze",
+    "rays",
+    "touch",
+    "body",
+    "needs",
+    "since",
+    "ear"
+  ],
+  "own_inputs": 484,
+  "actions": {
+    "slots": [
+      {
+        "name": "drive",
+        "answers": [
+          "back",
+          "stay",
+          "ahead"
+        ]
+      },
+      {
+        "name": "turn",
+        "answers": [
+          "right",
+          "none",
+          "left"
+        ]
+      },
+      {
+        "name": "hop",
+        "answers": [
+          "no",
+          "hop"
+        ]
+      },
+      {
+        "name": "mouth",
+        "answers": [
+          "let go",
+          "hold",
+          "take"
+        ]
+      },
+      {
+        "name": "voice",
+        "answers": [
+          "quiet",
+          "speak"
+        ]
+      },
+      {
+        "name": "lie",
+        "answers": [
+          "up",
+          "down"
+        ]
+      }
+    ],
+    "widths": [
+      3,
+      3,
+      2,
+      3,
+      2,
+      2
+    ],
+    "count": 15,
+    "note": "The head has no slot. It turns to the bearing the brain's focus gives, at most head_turn_deg from the body's heading. 'take' closes the mouth on what lies within reach ahead: food is eaten, a thing no heavier than carry_mass is carried."
+  },
+  "needs": {
+    "hunger": {
+      "rise_per_hour": 1.2,
+      "meal": -0.25
+    },
+    "tiredness": {
+      "rise_per_hour": 0.5,
+      "sleep_per_hour": -3.0
+    },
+    "boredom": {
+      "rise_per_hour": 2.0,
+      "note": "falls with the curiosity pay of a moment"
+    },
+    "loneliness": {
+      "rise_per_hour": 1.0,
+      "note": "falls with a stroke, a voice, the hand near"
+    },
+    "pain": {
+      "decay_per_minute": 4.0,
+      "note": "rises with a hard hit, by the speed of the hit"
+    }
+  },
+  "pay": {
+    "about": "What one moment pays. An ordinary good outcome pays about 1; the brain's own cap is 10.",
+    "meal": "4 times the fall of hunger at a bite (a bite at hunger 0.25 or more pays 1)",
+    "treat": 2.0,
+    "stroke": 0.3,
+    "sleep": "4 times the fall of tiredness while lying",
+    "curiosity": "the fall of the map's and the brain's surprise about a thing from one moment to the next, summed over things, at most 0.5 a moment",
+    "hit": "-2 times the pain a hit adds",
+    "note": "No pay falls with a need alone. A need is a sense, and its fall is paid."
+  },
+  "scene": {
+    "about": "What the room gives the page at every frame, as JSON.",
+    "fields": {
+      "t": "seconds of this life",
+      "mochi": "pos [x, y, z], quat [x, y, z, w], head (radians to the left), mouth (0 empty, 1 holding, 2 biting), lying, air, needs [5], speaking",
+      "things": "list of {id, kind, pos, quat, scale [x, y, z], look [8], held, state}",
+      "hand": "{pos, down, treat} or null",
+      "light": "[x, z] or null",
+      "events": "list of {e, id, v} since the last frame: ate, took, dropped, hopped, landed, hit, rang, pressed, treat, stroke, slept, woke, said, heard"
+    }
+  },
+  "mind_view": {
+    "about": "What the mind gives the page beside the scene, at every moment, as JSON.",
+    "fields": {
+      "focus": "{place [x, z], held, seen, salience} or null",
+      "believed": "list of {kind, place [x, z], look [8], seen, age} from the brain's map: where it believes each thing is",
+      "surprise": "the moment's surprise and the usual one",
+      "pay": "{meal, treat, stroke, sleep, curiosity, hit, total} of the moment",
+      "answers": "the six slot answers",
+      "said": "{code [208], source} when it speaks",
+      "recalled": "{moment, strength} when the recall memory reads a kept moment",
+      "resting": "true while the moment is a rest"
+    }
+  },
+  "player": {
+    "about": "What the page sends the room, as JSON lines.",
+    "messages": {
+      "hand": "{pos [x, y, z], down}",
+      "treat": "{} : the reward button",
+      "stroke": "{}",
+      "light": "{at [x, z]} or {at: null}",
+      "add": "{kind, pos, look?, scale?} gives {id}",
+      "move": "{id, pos}",
+      "remove": "{id}",
+      "heard": "{code [208]} : an utterance from the microphone or a word chip, for the mind"
+    }
+  },
+  "values_in_range": "Every sense value lies between 0 and 1."
+}
