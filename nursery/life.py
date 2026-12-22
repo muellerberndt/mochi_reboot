@@ -16,13 +16,19 @@ keeper as well as a trusting one with a rough keeper. With `--start wide`, as a 
 its lives, the life begins at a drawn mood and drawn needs too, and half of its thousands of
 moments begin so again, at a drawn trust: the rows hold a starving, a worn out and a low Mochi
 finding its way back, which a life that begins well fed seldom comes to, and a shy Mochi late
-in a life, where a calm hand tames it within one visit.
+in a life, where a calm hand tames it within one visit. With `--traits born` the young one has
+the traits of the life's seed (`contract.born`); a schooling runs with the standard Mochi.
 
 The log (`log.jsonl`) holds one line every `--log-every` moments: the pay by part, the meals, the
 needs, the mood and the trust, how often the brain's own answers were the mother's by the habit
 she shows (`as_mother`), what the keeper did, the pace, and the brain's vitals (`vitals.py`: how
 far its synapses moved since the life began, the critic's error, what its rests taught, the answers
-of each slot). With `--tricks` a trainer says a word for each trick and gives a treat when the trick
+of each slot). Each line counts what the young one did (`did`: hops, bells rung, levers pressed,
+things taken and let go, lying down, utterances). With `--shape hop` a shaper gives a treat after
+every hop, with no word (`keeper.Shaper`); `--shape-answer scold` answers with a sharp sound in the
+treat's place, `--shape-yoked` is the control with as many answers apart from the deed, and
+`--shape-until 6000` ends the answers at that moment, so the moments after it show what was
+learned. With `--tricks` a trainer says a word for each trick and gives a treat when the trick
 follows (`keeper.Trainer`), and one more word it never pays.
 """
 from __future__ import annotations
@@ -36,10 +42,10 @@ import numpy as np
 from cadence import Brain
 
 from compose import compose
-from contract import SLOT
+from contract import SLOT, born
 from flat import Flat
 from contract import KINDS
-from keeper import Keeper, Trainer
+from keeper import Keeper, Shaper, Trainer
 from mind import Mind
 from mother import Mother
 from rows import Recorder
@@ -103,7 +109,8 @@ def life(a) -> None:
     rng = np.random.default_rng(a.seed)
     room = Flat(a.seed, day=a.day)
     room.furnish(a.toys)
-    mind = Mind(brain, room, seed=a.seed, **json.loads(a.genes))
+    mind = Mind(brain, room, seed=a.seed, traits=born(a.seed) if a.traits == "born" else None,
+                **json.loads(a.genes))
     mind.move(room)
     mother = Mother(a.seed, **json.loads(a.mother))
     drawn = np.random.default_rng((a.seed, 41))
@@ -124,6 +131,9 @@ def life(a) -> None:
     trainer = None if not tricks else Trainer(
         room, mind, keeper.words, {**{len(KINDS) + k: t for k, t in enumerate(tricks)},
                                    len(KINDS) + len(tricks): None}, seed=a.seed)
+    shaper = None if not a.shape else Shaper(room, mind, a.shape, seed=a.seed, answer=a.shape_answer,
+                                             yoked=a.shape_yoked, until=a.shape_until)
+    watcher = Shaper(room, mind, "", seed=a.seed) if shaper is None else shaper   # counts the deeds
     recorder = None if a.no_rows else Recorder()
     vitals = Vitals(brain)
     log = open(os.path.join(a.out, "log.jsonl"), "a")
@@ -142,6 +152,7 @@ def life(a) -> None:
             keeper.doing = keeper.toy = keeper.asked = None
             if trainer is not None:
                 trainer.room = room
+            watcher.room = room
             sensed = room.moment()
         if a.start == "wide" and t and t % 1000 == 0 and drawn.random() < 0.5:
             anywhere()
@@ -158,11 +169,13 @@ def life(a) -> None:
         keeper.moment(sensed)
         if trainer is not None:
             trainer.moment(sensed)
+        watcher.moment(sensed)
         count(tally, mind, sensed, answers, shown, mode, mother.doing)
         sensed = room.moment()
         if (t + 1) % a.log_every == 0:
             line = report(tally, t + 1, time.perf_counter() - started, keeper, mind)
             line["vitals"] = vitals.report()
+            line.update(watcher.tally())
             if trainer is not None:
                 line["tricks"] = {t: trainer.rates(t, parts=1) for t in tricks}
             log.write(json.dumps(line) + "\n")
@@ -187,6 +200,8 @@ if __name__ == "__main__":
     p.add_argument("--compose", default="{}", help="genes of the composition, as JSON")
     p.add_argument("--retune", default="{}", help="settings changed after composing or loading, as JSON")
     p.add_argument("--genes", default="{}", help="the mind's genes, as JSON")
+    p.add_argument("--traits", default="standard", choices=["standard", "born"],
+                   help="born: the Mochi of this life has the traits of its seed (spec mind.traits)")
     p.add_argument("--mother", default="{}", help="the mother's settings, as JSON")
     p.add_argument("--keeper", default="{}", help="the keeper's settings, as JSON")
     p.add_argument("--moments", type=int, default=4000)
@@ -204,5 +219,12 @@ if __name__ == "__main__":
     p.add_argument("--toys", type=int, default=3)
     p.add_argument("--room-every", type=int, default=3000)
     p.add_argument("--tricks", default="", help="tricks a trainer teaches with treats, such as lie,hop")
+    p.add_argument("--shape", default="", help="a deed a shaper answers with no word: hop, lie, call, "
+                                               "speak, ring, press, take or drop (`keeper.Shaper`)")
+    p.add_argument("--shape-answer", default="treat", choices=["treat", "scold"])
+    p.add_argument("--shape-yoked", action="store_true",
+                   help="the control: as many answers, each a drawn while after the deed")
+    p.add_argument("--shape-until", type=int, default=0,
+                   help="the shaper answers what is done before this moment and watches afterwards; 0 for all")
     p.add_argument("--log-every", type=int, default=1000)
     life(p.parse_args())

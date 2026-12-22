@@ -307,7 +307,7 @@
     "sleep": "4 times the fall of tiredness while lying",
     "curiosity": "4 times the fall of boredom at a moment. Boredom falls by `relief` times the map's surprise about the things it holds (mind.curiosity), as far as there is boredom.",
     "hit": "-2 times the pain a hit adds",
-    "fright": "-0.3 at a fright: the hand moving fast near the body (mind.heart.fright). Made by the mind from what the eyes report.",
+    "fright": "-0.3 at a fright: the hand moving fast near the body, a hand it does not trust taking it off the floor, or a sharp sound (mind.heart.fright). Made by the mind from what the eyes and the ear report.",
     "note": "No pay falls with a need alone. A need is a sense, and its fall is paid: a meal by hunger, sleep by tiredness, what is new by boredom, a stroke by loneliness. What a need has no room for pays nothing, so none of these can be had without end. The treat is the player's own word and pays in full at every press."
   },
   "scene": {
@@ -318,7 +318,7 @@
       "things": "list of {id, kind, pos, quat, scale [x, y, z], look [8], held, state}",
       "hand": "{pos, down, treat} or null",
       "light": "[x, z] or null",
-      "events": "list of {e, id, v} since the last frame: ate, took, dropped, hopped, landed, hit, rang, pressed, treat, stroke, slept, woke, said, heard, lifted (the hand took Mochi off the floor)"
+      "events": "list of {e, id, v} since the last frame: ate, took, dropped, hopped, landed, hit, rang, pressed, treat, stroke, slept, woke, said, heard, sound (a radio plays), switched (a lamp or a radio), ran (a wound-up mouse), lifted (the hand took Mochi off the floor)"
     }
   },
   "mind_view": {
@@ -330,6 +330,12 @@
       "pay": "{meal, treat, stroke, sleep, curiosity, hit, total} of the moment",
       "answers": "the six slot answers",
       "said": "{code [208], what: paid, word or call} at the moment an utterance begins",
+      "mood": "its mood, 0 to 1 (mind.heart)",
+      "trust": "its trust, 0 to 1 (mind.heart)",
+      "born": "in some views: the traits this Mochi was born with (mind.traits), the taste as a number by kind of toy",
+      "fright": "true at a moment of a fright",
+      "recall": "{word, acts, wanted, event}: what the memory of heard words shows for the word on the ear (mind.recall); event is bound, stopped, faded, named or null",
+      "shown": "the kind the hand shows at this moment, or null (mind.recall)",
       "recalled": "{moment, strength} when the recall memory reads a kept moment",
       "resting": "true while the moment is a rest"
     }
@@ -385,8 +391,9 @@
       "about": "The curiosity of a moment: for each thing the map holds, the map's surprise at its cells (cut at 3, over 3), summed, times `gain`, at most `cap`. Boredom falls by `relief` times that, as far as there is boredom, and the moment's curiosity pay is 4 times the fall. The mind tells the room the pay, and the room takes a quarter of it from boredom."
     },
     "sleep": {
-      "rest_every": 50,
-      "about": "While it sleeps, one moment in `rest_every` is a rest of the brain."
+      "rest_every": 0,
+      "consolidation": 0.0,
+      "about": "What a life lets the brain's recall memory teach its cortex. The library's recall consolidation gives the cortex a supervised lesson of a paid act that the brain gives with its recall memory's read and does not give without it, at the paid moment itself where the act paid before on a moment alike, and in a rest. A mind sets the brain's recall consolidation to `consolidation` when it takes the brain, and while Mochi sleeps one moment in `rest_every` is a rest. At a consolidation of 0 no such lesson is given and a life holds no rest, whatever `rest_every` says. Both are 0: the rule reads a positive pay as the mark of an act worth keeping, and a life's pay is the fall of a need, which is positive at every moment of a sleep, a meal or a play. The acts taught are then whatever was sampled at those moments. In lives of a schooled brain with the consolidation at 2 the mouth's answer went over to letting go and the body starved; with the actor's own steps at zero the synapses moved at paid moments all the same, about 300,000 of 392,640 at each lesson, and with the consolidation at 0 none moved. Both stay genes of the mind (`rest_every`, `consolidation`)."
     },
     "heart": {
       "mood": {
@@ -421,9 +428,65 @@
         "every": 10,
         "pay": -0.3,
         "lift_trust": 0.5,
-        "about": "A fright: the hand in view at two moments the mind was given one after the other, nearing the body faster than `speed` metres a second, its later place within `range` metres of the body. The nearing is the hand's way between the two places measured along the line from its earlier place to the body, over the time the room ran between them. A hand that leaves, or that moves beside the body, is no fright at any speed, and a mind that was given no moment in between reads the same hand no faster. At most one in `every` moments. It pays `pay`. The hand taking Mochi off the floor (the event `lifted`) is a fright at a trust under `lift_trust`, at any time since the last one; at that trust or more it is none."
+        "startle": 6,
+        "loud": 2.0,
+        "about": "A fright: the hand in view at two moments the mind was given one after the other, nearing the body faster than `speed` metres a second, its later place within `range` metres of the body. The nearing is the hand's way between the two places measured along the line from its earlier place to the body, over the time the room ran between them. A hand that leaves, or that moves beside the body, is no fright at any speed, and a mind that was given no moment in between reads the same hand no faster. At most one in `every` moments. It pays `pay`. The hand taking Mochi off the floor (the event `lifted`) is a fright at a trust under `lift_trust`, at any time since the last one; at that trust or more it is none. A sharp sound, as a shout is, is a fright with no hand in it (the page's ear tells it: an utterance at `loud` times the usual level of the voices it heard, or more), at most one in `every` moments. A fright of any kind stops the body for `startle` moments: it stays, does not hop and lets go of what it holds. The start is a born reflex of the body and no answer of the brain; what the fright pays is what teaches."
       },
       "about": "Mood and trust are born rules with these constants. What moves them is lived. The brain takes both as the sense `heart`."
+    },
+    "traits": {
+      "bold": {
+        "low": 0.5,
+        "high": 1.6,
+        "about": "times the trust a life begins at"
+      },
+      "warm": {
+        "low": 0.6,
+        "high": 1.7,
+        "about": "times what a stroke, a treat and a calm hand near it add to its trust"
+      },
+      "touchy": {
+        "low": 0.6,
+        "high": 1.7,
+        "about": "times what a fright and a hit take from its trust"
+      },
+      "jumpy": {
+        "low": 0.7,
+        "high": 1.4,
+        "about": "the speed of a hand that frightens it is `speed` over this, and its start lasts `startle` times this"
+      },
+      "sunny": {
+        "low": -0.08,
+        "high": 0.08,
+        "about": "added to the ease its mood follows"
+      },
+      "keen": {
+        "low": 0.5,
+        "high": 3.0,
+        "about": "times the chance that a heard sound becomes a word of its own"
+      },
+      "taste": {
+        "low": 0.5,
+        "high": 1.8,
+        "kinds": [
+          "ball",
+          "block",
+          "box",
+          "ramp",
+          "bell",
+          "mouse",
+          "lamp",
+          "lever",
+          "radio",
+          "other"
+        ],
+        "about": "one number for each kind of toy: times the curiosity a thing of that kind gives"
+      },
+      "draw": {
+        "stream": 9,
+        "about": "One rule for every implementation, so a seed gives the same Mochi in each. The numbers come from the generator splitmix64 on 64 bits. With mix(z): z = (z xor z >> 30) × 0xBF58476D1CE4E5B9, z = (z xor z >> 27) × 0x94D049BB133111EB, z xor z >> 31, the state begins at mix(mix(seed xor 0x9E3779B97F4A7C15) + stream × 0xD1B54A32D192ED03). A draw adds 0x9E3779B97F4A7C15 to the state and reads the top 53 bits of mix(state) as a number u from 0 up to 1. One draw a trait in the order of this table, then one a kind of toy in the order of `kinds`. A factor is exp(ln low + u (ln high − ln low)), and `sunny` is low + u (high − low)."
+      },
+      "about": "What a Mochi is born with: numbers drawn once at its birth, kept with it for its life, and given to its mind. Each moves one rule of the mind for this Mochi. A factor is drawn evenly on the logarithm between `low` and `high`, so half of all Mochis lie under 1 in it; `sunny` is drawn evenly between its bounds. A mind given no traits has every factor at 1 and `sunny` at 0: the Mochi the nursery schools. Traits are no sense of the brain. They show in what its life pays and in how its mood and its trust move, and a brain schooled over lives of every mood and trust lives with any of them."
     },
     "recall": {
       "bins": 6,
@@ -443,7 +506,7 @@
       "want": 80,
       "arrive": 0.3,
       "familiar": 3.0,
-      "about": "A memory of what was paid with a heard word, kept by the traces of the repertoire. A word opens a window. A treat within `pay_window` moments of the word binds the trick of the window to the word, as a tape of `bins` stretches of `bin` moments. A treat marks acts: a hop, a take and a let go that took place (the room's events `hopped`, `took`, `dropped` mark the moment of the answer before them), an utterance of its own that began, and the answer to lie down. Where the window holds marked acts the trick is those acts on a resting body (drive stay, turn none), from the first marked moment to the last, and its last `bins` stretches where it is longer. Where it holds none the trick is the drive and the turn over the last `bins` stretches before the treat, the other slots at rest. By stretch and slot the tape takes the answer given (a hop, a spoken answer, a take or a let go count for their stretch where given at one moment of it; the other slots give their most frequent answer). The window begins at the word. Where the word showed no tape as it was heard and no marked act followed it, the window begins `before` moments ahead of the word, since a word said for an act reaches the mind after the act. The first paid window is taken as it was; a later one moves the tape toward it by `rate`, and a stretch of the tape past the end of the later trick moves toward nothing by `rate`. The binding's hold moves toward 1 by `gain` of the gap at every paid window. A window in which the tape was shown and followed and no treat came takes the hold to `fade` times itself, and never under `floor_per_paid` times the paid windows so far, at most `floor_most`: a word paid twelve times is kept for good. A tape counts as followed where half or more of its acts (its answers that are no rest; every answer of a tape of rest alone) were given in their stretches. The sense `recall` shows the tape of the word on the ear, stretch by stretch from the word on, times the hold; a slot counts as shown at `show` or more. A word names a kind: at a hearing where the hand, in view, showed a thing at the moment of the hearing or within `name_before` moments before it, the word's tally of that kind moves toward 1 by `name_rate` and its other tallies toward 0. The hand shows the thing the eyes rest on where it is within `show_range` metres of that thing, and the thing nearest it within `show_range` where the eyes rest on the hand itself; the hand and the light name nothing. The moments before count since a spoken word reaches the mind after it was begun, and the eyes move on. A word that holds no shown acts and has a tally of `name_show` or more wants that kind for `want` moments, or until a thing of the kind lies within `arrive` metres or is in the mouth. A word that holds neither acts nor a name wants the hand. A word that names a kind takes no acts, and a word with shown acts takes no name."
+      "about": "A memory of what was paid with a heard word, kept by the traces of the repertoire. A word opens a window. A treat within `pay_window` moments of the word binds the trick of the window to the word, as a tape of `bins` stretches of `bin` moments. A treat marks acts: a hop, a take and a let go that took place (the room's events `hopped`, `took`, `dropped` mark the moment of the answer before them), an utterance of its own that began, and the answer to lie down. Where the window holds marked acts the trick is those acts on a resting body (drive stay, turn none), from the first marked moment to the last, and its last `bins` stretches where it is longer. Where it holds none the trick is the drive and the turn over the last `bins` stretches before the treat, the other slots at rest. By stretch and slot the tape takes the answer given (a hop, a spoken answer, a take or a let go count for their stretch where given at one moment of it; the other slots give their most frequent answer). The window begins at the word. Where the word showed no tape as it was heard and no marked act followed it, the window begins `before` moments ahead of the word, since a word said for an act reaches the mind after the act. The first paid window is taken as it was; a later one moves the tape toward it by `rate`, and a stretch of the tape past the end of the later trick moves toward nothing by `rate`. The binding's hold moves toward 1 by `gain` of the gap at every paid window. A window in which the tape was shown and followed and no treat came takes the hold to `fade` times itself, and never under `floor_per_paid` times the word's paid windows, at most `floor_most`: a word paid twelve times is kept for good. A fright within `pay_window` moments of a word binds a stop to the word in the same way: its tape is a body at rest in every stretch (drive stay, turn none, no hop, mouth hold, quiet, up), the first one taken as it is and a later one moving the tape toward it by `rate`, with the hold and the count of paid windows moved as a treat moves them. A shouted word is a word and a fright in one, so it holds a stop from its first shout on, and a stop that was followed with no fright and no treat fades as every tape does. A word that names a kind takes no stop. A tape counts as followed where half or more of its acts (its answers that are no rest; every answer of a tape of rest alone) were given in their stretches. The sense `recall` shows the tape of the word on the ear, stretch by stretch from the word on, times the hold; a slot counts as shown at `show` or more. A word names a kind: at a hearing where the hand, in view, showed a thing at the moment of the hearing or within `name_before` moments before it, the word's tally of that kind moves toward 1 by `name_rate` and its other tallies toward 0. The hand shows the thing the eyes rest on where it is within `show_range` metres of that thing, and the thing nearest it within `show_range` where the eyes rest on the hand itself; the hand and the light name nothing. The moments before count since a spoken word reaches the mind after it was begun, and the eyes move on. A word that holds no shown acts and has a tally of `name_show` or more wants that kind for `want` moments, or until a thing of the kind lies within `arrive` metres or is in the mouth. A word that holds neither acts nor a name wants the hand. A word that names a kind takes no acts, and a word with shown acts takes no name."
     }
   },
   "player": {
@@ -459,7 +522,7 @@
       "toss": "{id, vel [x, y, z]} : a thing no heavier than the body's carry_mass leaves the hand at vel, in metres a second",
       "poke": "{id} : a touch of the hand's finger: a lever gives its food, a bell rings, a lamp and a radio switch, a wind-up mouse runs",
       "remove": "{id}",
-      "heard": "{code [208]} : an utterance from the microphone or a word chip, for the mind"
+      "heard": "{code [208], loud?} : an utterance from the microphone or a word chip, for the mind; loud is true for a sharp sound (mind.heart.fright), and a sharp sound alone comes with no code"
     }
   },
   "values_in_range": "Every sense value lies between 0 and 1."

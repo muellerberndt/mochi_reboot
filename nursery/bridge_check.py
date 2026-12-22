@@ -34,14 +34,18 @@ import json
 import os
 import pathlib
 import sys
+import types
 
 import numpy as np
 
 import bridge
-from contract import (BODY, CELLS, FLOOR, KIND, KINDS, NEEDS, READINGS, SPEC, needs_sense,
-                      since_sense, wrap)
+from contract import (ANSWER, BODY, CELLS, FLOOR, KIND, KINDS, NEEDS, READINGS, SLOT, SPEC, born,
+                      needs_sense, since_sense, wrap)
 from flat import FOV, Flat
 from mind import Mind
+
+# seed 7 by the spec's draw: its `bold`, its `sunny` and its last taste
+PINNED_DRAW = (1.1218918795065198, 0.03353306676179635, 0.8647668300165491)
 
 HERE = pathlib.Path(__file__).resolve().parent
 R, TOP = float(BODY["radius"]), float(BODY["top_speed"])
@@ -534,7 +538,7 @@ def mind_part(t: Table, lib, layout) -> None:
     from compose import compose
 
     t.part("mind", "the room's own frame", "the bridge's answer")
-    held = bridge.Bridge(compose(0, "small"), "free")
+    held = bridge.Bridge(compose(0, "small"), "free", traits=False)     # the rules as the contract states them
     for side, bearing in (("left", np.radians(40.0)), ("right", -np.radians(40.0))):
         held.init({"seed": 7})
         heading = 0.4
@@ -655,8 +659,123 @@ def mind_part(t: Table, lib, layout) -> None:
             t.row(f"the same at a trust of {trust:.1f}", "no fright, the trust as it was", told,
                   frights == 0 and paid == 0.0 and view["trust"] == trust and carried and stands)
 
-    # a name: a word names the thing the hand showed, also where it arrives a little after
+    # a sharp sound: a fright with no hand in it, and the body's start
+    held.init({"seed": 7})
+    native = Native(lib, layout)
+    for _ in range(3):
+        native.steps(6)
+        held.moment(native.moment())
+    held.mind.trust = 0.6
+    startle = int(rules["fright"]["startle"])
+    held.hear({"loud": True})
+    frights, paid, stopped = 0, 0.0, 0
+    for _ in range(startle + 2):
+        native.steps(6)
+        view = held.moment(native.moment())["view"]
+        frights += bool(view["fright"])
+        paid += view["pay"].get("fright", 0.0)
+        stopped += (view["answers"][SLOT["drive"]] == ANSWER["drive"]["stay"]
+                    and view["answers"][SLOT["mouth"]] == ANSWER["mouth"]["let go"]
+                    and view["answers"][SLOT["hop"]] == 0)
+    t.row("a sharp sound with no hand in the room, at a trust of 0.6",
+          f"a fright, pay {rules['fright']['pay']}, and the body stays and lets go for {startle} moments",
+          f"{frights} fright, pay {paid:.1f}, stopped for {stopped} moments, trust 0.60 to {view['trust']:.4f}",
+          frights == 1 and abs(paid - rules["fright"]["pay"]) < 1e-9 and stopped >= startle
+          and view["trust"] < 0.6)
+
+    # what a Mochi is born with: drawn from its seed, and each trait moves its rule
+    one, other = born(7), born(8)
+    bounds = SPEC["mind"]["traits"]
+    within = all(bounds[name]["low"] <= value <= bounds[name]["high"]
+                 for traits in (one, other) for name, values in traits.items()
+                 for value in (values if name == "taste" else [values]))
+    t.row("the traits of two seeds", "each within its bounds, and no two alike",
+          f"bold {one['bold']:.2f} and {other['bold']:.2f}, warm {one['warm']:.2f} and {other['warm']:.2f}",
+          within and all(one[name] != other[name] for name in one))
+    drawn = (one["bold"], one["sunny"], one["taste"][-1])     # the first draw, the fifth and the last
+    t.row("the draw of seed 7 (spec `mind.traits.draw`)", "bold 1.121892, sunny 0.033533, its last taste 0.864767",
+          f"bold {drawn[0]:.6f}, sunny {drawn[1]:.6f}, its last taste {drawn[2]:.6f}",
+          all(abs(a - b) < 1e-9 for a, b in zip(drawn, PINNED_DRAW)))
+    own = bridge.Bridge(held.brain, "free")
+    told = own.init({"seed": 7})
+    t.row("a mind of the served page, seed 7", "born with the traits of its seed, its trust at 0.3 times `bold`",
+          f"trust {own.mind.trust:.4f}", told["traits"] == one
+          and abs(own.mind.trust - rules["trust"]["start"] * one["bold"]) < 1e-12)
+    for jumpy in (1.4, 1.0):
+        held.init({"seed": 7})
+        native = Native(lib, layout)
+        held.mind.trait["jumpy"] = jumpy
+        for _ in range(3):
+            view = hand(MIDDLE[0], ahead + 0.18)
+        view = hand(MIDDLE[0], ahead)       # 0.18 m in a moment, at the body, to 0.5 m from it
+        t.row(f"the hand at 1.8 m a second toward the body, `jumpy` at {jumpy}",
+              "a fright" if jumpy > 1.0 else "no fright",
+              "a fright" if view["fright"] else "no fright", bool(view["fright"]) == (jumpy > 1.0))
+    held.init({"seed": 7})
+    native = Native(lib, layout)
+    for _ in range(3):
+        native.steps(6)
+        held.moment(native.moment())
+    held.mind.trait.update(jumpy=1.4, touchy=1.5)
+    held.mind.trust = 0.6
+    held.hear({"loud": True})
+    stopped = 0
+    for _ in range(14):
+        native.steps(6)
+        view = held.moment(native.moment())["view"]
+        stopped += (view["answers"][SLOT["drive"]] == ANSWER["drive"]["stay"]
+                    and view["answers"][SLOT["mouth"]] == ANSWER["mouth"]["let go"])
+    least = int(round(1.4 * rules["fright"]["startle"]))
+    t.row("a sharp sound, `jumpy` at 1.4 and `touchy` at 1.5, at a trust of 0.6",
+          f"stopped for {least} moments or more, trust at {0.6 * (1.0 - 1.5 * rules['trust']['fright']):.3f}",
+          f"stopped for {stopped}, trust {view['trust']:.3f}", stopped >= least
+          and abs(view["trust"] - 0.6 * (1.0 - 1.5 * rules["trust"]["fright"])) < 1e-9)
+    mind = held.mind
+    home, cells = mind.home, int(np.prod(CELLS))
+    things = [{"kind": KIND["ball"], "cells": [3]}, {"kind": KIND["bell"], "cells": [5]}]
+    try:
+        mind.home = types.SimpleNamespace(surprise=types.SimpleNamespace(last=np.full((1, cells), 1.5)))
+        plain = mind._curiosity(things)
+        mind.taste[KIND["ball"]] = 1.8
+        liked = mind._curiosity(things)
+    finally:
+        mind.home = home
+        mind.taste[KIND["ball"]] = 1.0
+    t.row("the curiosity of a ball and a bell, the taste for balls at 1.8",
+          f"{mind.gene['curiosity'] * (0.5 + 0.5 * 1.8):.3f}, and {mind.gene['curiosity']:.3f} at a taste of 1",
+          f"{liked:.3f}, and {plain:.3f}", abs(liked - mind.gene["curiosity"] * 1.4) < 1e-9
+          and abs(plain - mind.gene["curiosity"]) < 1e-9)
+
+    # a shouted word holds a stop: said calmly afterwards, the sense shows a body at rest
     recall = SPEC["mind"]["recall"]
+    held.init({"seed": 7})
+    native = Native(lib, layout)
+    word = list(np.sin(1.7 * np.arange(208.0)))
+
+    def some(moments: int) -> list:
+        told = []
+        for _ in range(moments):
+            native.steps(6)
+            told.append(held.moment(native.moment())["view"]["recall"]["event"])
+        return told
+
+    some(3)
+    held.mind.trust = 0.6
+    held.hear({"code": word, "loud": True})
+    told = some(int(recall["pay_window"]) + 10)
+    k = held.mind.repertoire.last
+    hold = float(held.mind.recall.hold[k])
+    held.hear({"code": word})
+    shown = held.mind.recall.shown()["acts"]
+    resting = [ANSWER["drive"]["stay"], ANSWER["turn"]["none"], 0, ANSWER["mouth"]["hold"],
+               ANSWER["voice"]["quiet"], ANSWER["lie"]["up"]]
+    t.row("a word shouted, then said calmly 4.6 s later",
+          f"a stop bound at a hold of {recall['gain']}; the calm word shows a body at rest",
+          f"{told.count('stopped')} stop bound, hold {hold:.2f}, shows {[shown.get(s) for s in range(6)]}",
+          told.count("stopped") == 1 and abs(hold - recall["gain"]) < 1e-9
+          and [shown.get(s) for s in range(6)] == resting)
+
+    # a name: a word names the thing the hand showed, also where it arrives a little after
     held.init({"seed": 7})
     native = Native(lib, layout)
     place = native.ball(0.5, 0.0)
@@ -684,7 +803,7 @@ def mind_part(t: Table, lib, layout) -> None:
           f"tally {late:.2f}", late == 0.0)
 
     # the mother leads: her answers move the room's body, and the view names her
-    led = bridge.Bridge(held.brain, "free", mother={})
+    led = bridge.Bridge(held.brain, "free", mother={}, traits=False)
     heading_at = bridge.FIELDS["heading"].start
     for side, sign in (("left", 1.0), ("right", -1.0)):
         led.init({"seed": 7})

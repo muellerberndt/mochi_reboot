@@ -499,3 +499,72 @@ class Trainer:
         each = self.outside[trick] / max(1, self.quiet)
         out["no word"] = round(1.0 - (1.0 - each) ** self.window, 3)
         return out
+
+
+DEEDS = {"hopped": "hop", "rang": "ring", "pressed": "press", "took": "take", "dropped": "drop"}
+
+
+def deeds(sensed, mind, lying_before: bool) -> set:
+    """What the young one did at this moment that a player can see: a hop, a bell rung, a lever
+    pressed, a thing taken or let go, lying down, an utterance (`speak`), and an utterance that
+    is no answer to a pay (`call`: a treat makes it chirp, and a chirp is no deed of its own)."""
+    done = {DEEDS[e["e"]] for e in sensed.events if e["e"] in DEEDS}
+    if bool(sensed.body[5] > 0.5) and not lying_before:
+        done.add("lie")
+    if mind.said is not None:
+        done.add("speak")
+        if mind.said != "paid":
+            done.add("call")
+    return done
+
+
+class Shaper:
+    """A player who answers one thing the young one does of itself, with no word: `delay`
+    moments after each time it does `deed` the answer follows, at most one in `gap` moments.
+    The answer is a treat, or with `answer` "scold" a sharp sound that frightens
+    (`Mind.scold`). With `yoked` the answer falls a drawn 40 to 200 moments later, so
+    as many answers fall and none follows from what was done: the control a shaping is read
+    against. With `until` the player answers what is done in the first `until` moments and
+    watches afterwards: a brain that learned the deed keeps doing it there, and one that a
+    treat merely lifts does not. `count` holds how often each deed was done and `answers` how
+    many were given."""
+
+    def __init__(self, room, mind, deed: str, seed: int = 0, answer: str = "treat",
+                 delay: int = 2, gap: int = 15, yoked: bool = False, until: int = 0) -> None:
+        if answer not in ("treat", "scold"):
+            raise ValueError("answer is treat or scold")
+        self.room, self.mind, self.deed, self.answer = room, mind, deed, answer
+        self.delay, self.gap, self.yoked, self.until = delay, gap, yoked, until
+        self.rng = np.random.default_rng((seed, 37))
+        self.due: list = []
+        self.lying = False
+        self.last = -10 ** 9
+        self.t = 0
+        self.count: dict = {}
+        self.answers = 0
+
+    def moment(self, sensed) -> None:
+        done = deeds(sensed, self.mind, self.lying)
+        self.lying = bool(sensed.body[5] > 0.5)
+        self.t += 1
+        for deed in done:
+            self.count[deed] = self.count.get(deed, 0) + 1
+        while self.due and self.due[0] <= self.t:
+            self.due.pop(0)
+            self.answers += 1
+            if self.answer == "treat":
+                self.room.message("treat")
+            else:
+                self.mind.scold()
+        watching = 0 < self.until < self.t
+        if self.deed in done and self.t - self.last >= self.gap and not watching:
+            self.last = self.t
+            lag = int(self.rng.integers(40, 200)) if self.yoked else 0
+            self.due.append(self.t + self.delay + lag)
+            self.due.sort()
+
+    def tally(self) -> dict:
+        """The deeds counted since the last tally, and the answers given."""
+        out = {"did": dict(self.count), "answers": self.answers}
+        self.count, self.answers = {}, 0
+        return out

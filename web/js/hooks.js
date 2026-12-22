@@ -5,7 +5,7 @@
 //   hooks.utteranceCode(pcm, sampleRate) the 208 numbers of an utterance the microphone caught, or null
 //   hooks.onUtterance(pcm, sampleRate)   called with every utterance (mono Float32Array at the context's rate)
 //   hooks.showRecalled(recalled)         called with mind_view.recalled {moment, strength}
-//   hooks.voice(code, source)            called with mind_view.said, to turn a kept sound into audio
+//   hooks.voice(code, what)              called with mind_view.said (what: paid, word or call), to turn a kept sound into audio
 //   hooks.wordSound(text)                the samples of a word chip said aloud (at hooks.soundRate), or unset
 //
 // voice-wasm.js fills these from wasm/mochi_voice.wasm when the page has that file.

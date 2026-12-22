@@ -37,6 +37,7 @@ Rust 1.95 with the targets of the host and `wasm32-unknown-unknown`. No `wasm-bi
 cd world
 cargo test                                               # the tests
 cargo build --release                                    # target/release/libmochi_world.{dylib,so}
+RUSTFLAGS="--remap-path-prefix=$HOME=~" \
 cargo build --release --target wasm32-unknown-unknown    # target/wasm32-unknown-unknown/release/mochi_world.wasm
 cargo run --release --example smoke                      # one fixed life, two hashes
 node check/wasm_smoke.mjs                                # the same life on the WebAssembly build
@@ -285,7 +286,9 @@ room of 15 things with the scripted player and answers that change at random eve
 | Physics steps, no senses | 129,000 | 2,150 times |
 | Moments (six steps, then the senses with `seen` and `lit`) | 5,200 | 520 times |
 
-The WebAssembly module is 2,486,005 bytes (918,629 bytes after `gzip -9`). It has no imports.
+The WebAssembly module is 2,487,733 bytes (920,708 bytes after `gzip -9`), built with the local
+home path mapped away (`RUSTFLAGS="--remap-path-prefix=$HOME=~"`), so the module holds no path of
+the machine it was built on. It has no imports.
 
 `cargo run --release --example smoke` and `node check/wasm_smoke.mjs` run the same 600 moments of
 a furnished room with the scripted player. The native build (aarch64) and the WebAssembly build

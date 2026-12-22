@@ -1,15 +1,17 @@
 // The mind's worker: one moment for every set of senses the room sends, the answer back to the room,
 // and the mind view to the page. A moment takes as long as it takes; the room goes on meanwhile.
 //
-// Every call into the module goes through `mind` below; the export names come from sim-wasm.js.
+// Every call into the module goes through `mind` below; the export names come from sim-wasm.js,
+// and the one for a sharp sound is named here.
 
 import { loadModule } from './wasm-abi.js';
 
 const ANSWER_FLOATS = 8;                // six slot answers, the head's bearing, the curiosity pay
+const SCOLD = 'mind_scold';             // (handle)   a sharp sound: a fright with no hand in it, at the next moment
 let lib = null, mind = null, port = null;
 const stats = { moments: 0, ms: 0, at: 0 };
 
-/** The mind module behind five plain functions. */
+/** The mind module behind six plain functions. */
 function open(module, handle) {
   const rooms = new Map();              // lasting buffers of the module, one per input, grown when an input grows
   const hold = (name, data) => {
@@ -25,6 +27,7 @@ function open(module, handle) {
   const answer = module.room(ANSWER_FLOATS * 4);
   return {
     hear(code) { module.call('hear', handle, hold('ear', code), code.length); },
+    scold() { module.call('scold', handle); },
     /** One moment: the room's senses in, the answer for the body out. */
     moment(s) {
       module.call('moment', handle, hold('senses', s.senses), s.senses.length, hold('seen', s.seen), s.things,
@@ -40,7 +43,7 @@ function open(module, handle) {
 }
 
 async function init(message) {
-  lib = await loadModule(message.url, message.names);
+  lib = await loadModule(message.url, { ...message.names, scold: SCOLD });
   // A stored brain is loaded. A fresh Mochi is the module's own newborn; a module that carries none
   // (its `fresh` gives 0) is given the newborn brain the site ships beside it.
   const load = (bytes, what) => {
@@ -91,7 +94,10 @@ onmessage = event => {
     if (message.type === 'init') init(message).catch(fault);
     else if (message.type === 'stop') { if (mind) mind.close(); mind = null; close(); }
     else if (!mind) return;
-    else if (message.type === 'heard') mind.hear(message.code);
+    else if (message.type === 'heard') {             // an utterance for the ear, a sharp sound, or both in one
+      if (message.code) mind.hear(message.code);
+      if (message.loud) mind.scold();
+    }
     else if (message.type === 'save') {
       const bytes = mind.save();
       postMessage({ type: 'saved', id: message.id, bytes }, bytes ? [bytes] : []);

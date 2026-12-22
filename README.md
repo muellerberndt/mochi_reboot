@@ -50,8 +50,8 @@ would have done where the young one's own acts led.
 What the mother shows: eating when hungry and leaving food when fed, walking back to food seen
 earlier, begging at the empty bowl, lying down on the bed when tired, going to a new toy,
 carrying toys to the bed, calling when lonely, and answering a stroke. With the hand she shows
-what its trust allows: fleeing a hand it does not trust, watching it from a distance, coming
-when called, bringing what it carries, seeking the hand when lonely. With a word she does what
+what its trust allows: backing away from a hand it does not trust, watching it from a distance,
+coming when called, bringing what it carries, seeking the hand when lonely. With a word she does what
 its memory of words shows. A low mood makes her stay and call, a high one makes her hop along.
 `battery.py` counts each of them in scripted scenes on a schooled brain, with a control beside
 each count (the same scene fed, without the toy, with a word it never heard, at a low trust).
@@ -68,8 +68,43 @@ moments begin so again at a drawn trust. The rows then hold a starving, a worn o
 Mochi finding its way back, and a shy one late in a life.
 
 Every line of a life's log carries the brain's vitals (`vitals.py`): how far its synapses moved
-since the life began, the critic's error, what its rests taught, what its memories hold and the
-answers each slot gave.
+since the life began, the critic's error, the lessons its recall memory gave its cortex, what
+its memories hold and the answers each slot gave.
+
+A Mochi that lives alone learns from its pay with the brain's actor, its critic and its
+memories. Two parts of the library are held off in a life (spec `mind.sleep`, the genes
+`consolidation` and `rest_every` of the mind): the recall memory's consolidation, and the rests
+that teach through it. Both give the cortex a supervised lesson of a paid act that the brain
+gives with its recall memory's read and does not give without it, and both read a positive pay
+as the mark of an act worth keeping. A life's pay is the fall of a need, which is positive at
+every moment of a sleep, a meal or a play, so the acts taught are whatever was sampled at
+those moments. In lives of a schooled brain with the consolidation on, the mouth's answer went
+from holding at 0.94 of moments to letting go at 0.93 after the sixteen lessons of one rest,
+and the body starved. With the actor's own steps at zero the synapses moved at paid moments
+all the same, about 300,000 of 392,640 at each lesson. With the consolidation at 0 none moved.
+
+Lives of 10,000 moments from one schooled brain, five a setting, with no rests. With the
+consolidation on, three of the five end with the mouth letting go at 0.91 of moments or more
+and with 11 to 17 meals. With it off the five have 40 to 58 meals, and the lives of the same
+brain that learns nothing have 30 to 39 meals in 8,000 to 9,500 moments.
+
+What the brain's own learning makes of a player's answers, with no word in it: lives of 10,000
+moments, four a setting, in which a player answers one thing Mochi does for the first 7,000
+moments (`life.py --shape`). Each is read against two controls: the same brain learning
+nothing, and a yoked player whose answers fall 4 to 20 s late, so as many fall and none
+follows from what was done. Counts are in a thousand moments, over the answered stretch.
+
+| the player's answer | learning | yoked | learning nothing |
+|---|---|---|---|
+| a treat after each call | 30 calls | 22 | 16 |
+| a sharp sound after each call | 19 calls | 41 | 31 |
+| a treat after each hop | 114 hops | 102 | 68 |
+| a treat after each take | 2 takes | 2 | 2 |
+
+A sharp sound after each call halves the calling against the yoked control, and the calls
+come back within some thousand moments after the last one. A treat after each call raises it
+by a third. Hops follow the mood, which every treat lifts, so a treat after a hop shows little
+more than a treat at any time. Takes are too few to be met by a waiting player.
 
 ### Mood and trust
 
@@ -83,12 +118,51 @@ it: a treat lifts it, a fright lowers it.
 it raise it. A hand that comes at it fast gives it a fright, and a fright or a hit with the
 hand close lowers it. A hand that leaves fast, or that moves beside it, is no fright. A hand
 that picks it up gives it a fright while its trust is under 0.5; from 0.5 on it lets itself be
-carried. A new Mochi begins shy, at 0.3.
+carried. A sharp sound is a fright with no hand in it: a word said at twice the usual level of
+its player's voice or more (spec `mind.heart.fright.loud`). A new Mochi begins shy, at 0.3.
 
-Both are born rules on lived events. What a Mochi does with them is learned from the mother.
-At a low trust it flees the hand at a distance that shrinks as its trust grows, and watches the
+A fright stops the body for 0.6 seconds: it stays where it is, does not hop and lets go of
+what it holds (gene `startle`, in moments). The start is born, as a reflex is. It makes a
+fright an answer to what Mochi was doing: the act ends there, and the fright's pay falls on
+it. With `startle=0` the brain alone decides what follows a fright. `bridge.py --check` holds
+the scene: a sharp sound with no hand in the room at a trust of 0.6 gives one fright, a pay of
+-0.3, a body at rest for the moments of the start, and a trust of 0.564 afterwards.
+
+Both numbers are born rules on lived events. What a Mochi does with them is learned from the
+mother. At a low trust it backs away from a hand that comes within a distance that shrinks as
+its trust grows, with its eyes on the hand, and with a wall behind it it stays. It watches the
 hand from just outside that distance, so a hand that rests near a shy Mochi draws it closer
 moment by moment. The gene `heart=False` of the mind holds both numbers still.
+
+The mother shows the fear in her drive: she backs away and keeps facing the hand. The fear
+then lies in one answer that follows from trust and distance. Turning tail asks for a turn
+whose side flips with trust and distance. A linear readout of the senses gives the turn toward
+the hand in 0.89 of held-out rows and the turn away from it in 0.12, and a class on the hand
+habits alone holds the agreement on such a turn at 0.30 after 1500 lessons. In the battery's
+scene (`shy`: a hand comes at 0.3 m a second for 45 moments) the mother is touched in 0 of 6
+trials at a trust of 0.1 and in 6 of 6 at a trust of 0.9.
+
+### What a Mochi is born with
+
+Every Mochi is born with numbers of its own, drawn from its seed and kept for its life
+(spec `mind.traits`, `contract.born`). Each moves one rule of its mind.
+
+| Trait | What it moves |
+| --- | --- |
+| `bold` | the trust its life begins at |
+| `warm` | what a stroke, a treat and a calm hand near it add to its trust |
+| `touchy` | what a fright and a hit take from its trust |
+| `jumpy` | how slow a hand frightens it, and how long its start lasts |
+| `sunny` | the ease its mood follows |
+| `keen` | how readily a heard sound becomes a word of its own |
+| `taste` | for each kind of toy, the curiosity a thing of that kind gives |
+
+A trait is no sense of the brain. It shows in what a life pays and in how mood and trust move:
+one Mochi warms to its player within a visit and another takes many, one finds balls dull and
+bells a joy. The nursery schools the standard Mochi, every factor at 1, over lives that begin
+at every mood, every need and every trust, which are what a trait moves. `bridge.py` gives
+each Mochi of the page the traits of its seed, and `life.py --traits born` does so in the
+nursery. `bridge.py --check` holds lines for the traits of a seed and for `bold`, `jumpy`, `touchy` and `taste`.
 
 ### Tricks and names
 
@@ -121,6 +195,29 @@ wants the thing: the sense shows the kind until a thing of it is reached, and th
 habit is to go to it and take what can be carried.
 
 **A call.** A word that holds neither a tape nor a name wants the hand.
+
+**A stop.** A word that comes with a fright holds a stop. A shouted word is a word and a fright
+in one, so one shout binds it: its tape is a body at rest in every stretch. Said calmly
+afterwards, the word shows that tape for 2.4 seconds. A stop fades as every tape does where it
+was followed and nothing came, so a shout carries a few calm stops, and a stop bound often
+enough is kept as a trick is. A second shout or a treat for a stop that was followed deepens
+it.
+
+Whether Mochi stays depends on how deep the stop is bound and on how hungry it is. The
+battery's scene (`stopped`) puts food 1.8 m ahead and says the word on Mochi's way to it,
+eight times a case, and counts the metres moved in the 2.4 s after the word:
+
+| | A stop bound deep | A stop of one shout | A word never heard | No word |
+| --- | --- | --- | --- | --- |
+| Fed | 0.2 to 0.3 | 0.2 to 0.3 | 1.0 to 1.7 | 1.0 to 1.6 |
+| Hungry | 0.2 to 0.6 | 0.2 to 1.2 | 1.1 to 1.6 | 1.1 to 1.5 |
+| Fed, with little trust | 0.2 to 0.5 | 0.2 to 0.7 | 1.1 to 1.5 | 1.0 to 1.3 |
+
+A fed Mochi stays for a word shouted once. A hungry one walks on to its food after one shout
+in most askings (its drive stays in 0.68 of the moments, against 0.40 with no word) and stays
+for a stop bound deep (0.94). The mother of the nursery does what a tape shows ahead of her
+hunger, at a trust of 0.35 or more and at every hold a tape shows at. The brain's weighing of
+a faint tape against its hunger is its own, and so is its staying at little trust.
 
 The memory is a born structure. What it holds is lived, and doing what it shows is learned in
 the nursery, where every life holds words with tapes and names from its first moment. The gene

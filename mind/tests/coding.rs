@@ -1,10 +1,12 @@
-//! The coding functions and the repertoire against the values the reference gave.
+//! The coding functions, the repertoire and the born traits against the values the reference
+//! gave.
 //!
 //! `check/record.py` wrote `coding.json.z`: for each function of `nursery/contract.py` the mind
 //! uses, for the two codes of the library the contract builds on and for the sum Python makes
-//! of a moment's pay, a list of arguments with the reference's answer; and for the repertoire
+//! of a moment's pay, a list of arguments with the reference's answer; for the repertoire
 //! three scripts of hearings, questions and draws with the numbers its chance drew and what it
-//! told a memory that follows it.
+//! told a memory that follows it; and for the traits the order of the contract's table, the
+//! generator of the draw on some seeds and streams, and the traits of some seeds.
 //!
 //!     cargo test --test coding -- --nocapture     # prints the largest differences
 
@@ -14,10 +16,15 @@ use mochi_mind::coding::{
     adapted, along, around, bells, body_tuned, ear_code, keyed, look_preferred, look_read, look_rows, made_up, near,
     rays_tuned, sounded, wrap, UNIT_CENTRES, UNIT_WIDTH,
 };
+use mochi_mind::chance::{Chance, Seeded};
+use mochi_mind::mind::Mind;
 use mochi_mind::num::{py_sum, round_half_even};
 use mochi_mind::repertoire::{Follow, Repertoire};
-use mochi_mind::spec::{spec, RepertoireRules, SPEC_JSON};
-use serde_json::Value;
+use mochi_mind::room::HANDED;
+use mochi_mind::spec::{spec, RepertoireRules, SPEC_JSON, TRAITS};
+use mochi_mind::traits::Traits;
+use mochi_mind::PlaceholderBrain;
+use serde_json::{json, Value};
 use support::{json_record, numbers, of_this_contract, weighted, Fed, Worst};
 
 fn number(v: &Value) -> f64 {
@@ -252,4 +259,152 @@ fn the_contracts_numbers_are_short_decimals() {
     let mut most = 0;
     digits(&contract, &mut most);
     assert!(most <= 15, "a number of the contract is written with {most} digits");
+}
+
+#[test]
+fn the_traits_a_mochi_is_born_with() {
+    of_this_contract("coding");
+    let record = json_record("coding.json.z");
+    let told = &record["traits"];
+    let s = spec();
+    let rules = &s.traits;
+    let names =
+        |v: &Value| -> Vec<String> { v.as_array().expect("a list of names").iter().map(|n| n.as_str().unwrap().to_string()).collect() };
+
+    // One draw a trait in the order of the table, then one a kind of toy: the order is part of
+    // the rule. This crate's order is the reference's and the order of the contract's text.
+    let mut order: Vec<&str> = TRAITS.to_vec();
+    order.push("taste");
+    assert_eq!(names(&told["order"]), order, "the order of the traits");
+    let table = &SPEC_JSON[SPEC_JSON.find("\"traits\": {").expect("the contract's table of traits")..];
+    let places: Vec<usize> = order
+        .iter()
+        .map(|name| table.find(&format!("\"{name}\": {{")).unwrap_or_else(|| panic!("the table names the trait {name}")))
+        .collect();
+    assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "the table names the traits in the order of the draw");
+    assert_eq!(told["stream"].as_u64(), Some(rules.stream), "the stream of the draw");
+    let tasted: Vec<usize> = told["tasted"].as_array().unwrap().iter().map(whole).collect();
+    assert_eq!(rules.tasted, tasted, "the kinds of toys, by number");
+    let kinds: Vec<&String> = tasted.iter().map(|kind| &s.kinds[*kind]).collect();
+    assert_eq!(kinds, rules.tasted_names.iter().collect::<Vec<_>>(), "the kinds of toys, by name");
+    for (name, bounds) in TRAITS.iter().zip(&rules.bounds) {
+        assert_eq!([bounds.low, bounds.high], fixed::<2>(&told["bounds"][*name]), "the bounds of {name}");
+    }
+    assert_eq!([rules.taste.low, rules.taste.high], fixed::<2>(&told["bounds"]["taste"]), "the bounds of a taste");
+
+    // the Mochi the nursery schools: every factor 1, `sunny` 0
+    let standard = Traits::standard();
+    assert_eq!(standard.given(&told["standard"]).expect("the standard traits"), standard);
+    let mut plain = vec![1.0, 1.0, 1.0, 1.0, 0.0, 1.0];
+    plain.extend(vec![1.0; tasted.len()]);
+    assert_eq!(standard.numbers(), plain);
+    assert!(standard.by_kind().iter().all(|taste| *taste == 1.0) && standard.by_kind().len() == s.kinds.len());
+
+    // the generator of the draw: the state a seed and a stream begin at, and its first numbers
+    for case in told["seeded"].as_array().expect("cases of the generator") {
+        let (seed, stream) = (case["seed"].as_u64().unwrap(), case["stream"].as_u64().unwrap());
+        let mut chance = Seeded::new(seed, stream);
+        assert_eq!(Some(format!("{:016x}", chance.0).as_str()), case["state"].as_str(), "the state of seed {seed}, stream {stream}");
+        let drawn: Vec<f64> = (0..5).map(|_| chance.uniform()).collect();
+        assert_eq!(drawn, numbers(&case["uniform"]), "the first numbers of seed {seed}, stream {stream}");
+    }
+    let mut chance = Seeded::new(7, 9);
+    assert_eq!(chance.0, 0xeddc_5b27_3420_a910);
+    assert_eq!(
+        [chance.uniform(), chance.uniform(), chance.uniform()],
+        [0.6948055334939435, 0.8955167882576233, 0.8509143658493749]
+    );
+
+    // the traits of some seeds: the reference's within the last digits, since each side has
+    // its own logarithm and its own exponential
+    let mut worst = Worst::default();
+    let cases = told["born"].as_array().expect("the traits of some seeds");
+    assert!(cases.len() >= 8);
+    for case in cases {
+        let seed = case["seed"].as_u64().unwrap();
+        let ours = Traits::born(seed);
+        let theirs = standard.given(&case["traits"]).expect("the reference's traits");
+        worst.all("traits", &ours.numbers(), &theirs.numbers());
+        for ((name, bounds), value) in TRAITS.iter().zip(&rules.bounds).zip(ours.numbers()) {
+            assert!(bounds.low <= value && value <= bounds.high, "seed {seed}: {name} lies within its bounds");
+        }
+        assert!(ours.taste.iter().all(|taste| rules.taste.low <= *taste && *taste <= rules.taste.high));
+        assert_ne!(ours, standard, "seed {seed}: a born Mochi is not the standard one");
+        // the taste lies at the kinds of toys, and every other kind gives its whole curiosity
+        let by_kind = ours.by_kind();
+        for kind in 0..s.kinds.len() {
+            match tasted.iter().position(|toy| *toy == kind) {
+                Some(at) => assert_eq!(by_kind[kind], ours.taste[at], "seed {seed}: the taste of the kind {kind}"),
+                None => assert_eq!(by_kind[kind], 1.0, "seed {seed}: the kind {kind} is no toy"),
+            }
+        }
+    }
+    println!("{}", worst.table("the born traits: the largest difference from the reference"));
+    worst.within(1e-9);
+    let seven = Traits::born(7);
+    for (ours, pinned) in [(seven.bold, 1.1218918795065198), (seven.sunny, 0.03353306676179635), (seven.taste[tasted.len() - 1], 0.8647668300165491)]
+    {
+        assert!((ours - pinned).abs() < 1e-9, "a trait of the seed 7: {ours} against {pinned}");
+    }
+    assert_eq!(Traits::born(7), seven, "a seed gives one Mochi");
+    assert_ne!(Traits::born(8), seven, "another seed gives another");
+}
+
+#[test]
+fn traits_are_given_by_name_and_kept_as_numbers() {
+    let standard = Traits::standard();
+    let toys = spec().traits.tasted.len();
+    // names of the table, a number a trait and a list for the taste; names left out stay
+    let mut taste = vec![1.0; toys];
+    taste[1] = 0.5;
+    let given = standard.given(&json!({ "bold": 1.5, "sunny": -0.05, "taste": taste })).expect("traits by name");
+    assert_eq!((given.bold, given.sunny, given.warm, given.taste[1], given.taste[0]), (1.5, -0.05, 1.0, 0.5, 1.0));
+    assert_eq!(standard.given(&json!({})).unwrap(), standard, "no name changes nothing");
+    for (odd, what) in [
+        (json!({ "brave": 1.2 }), "a name the table holds none of"),
+        (json!({ "bold": "much" }), "a value that is no number"),
+        (json!({ "bold": null }), "no value"),
+        (json!({ "taste": 1.2 }), "a taste that is no list"),
+        (json!({ "taste": [1.0, 1.0] }), "a taste of another length"),
+        (json!({ "taste": vec![Value::Null; toys] }), "a taste of values that are no numbers"),
+        (json!([1.0, 1.0]), "traits that are no object"),
+        (json!({ "draw": 9 }), "a name of the table that is no trait"),
+    ] {
+        assert!(standard.given(&odd).is_err(), "{what} is refused");
+    }
+
+    // the numbers a save keeps: six traits in the order of the table, then the taste
+    let born = Traits::born(11);
+    let numbers = born.numbers();
+    assert_eq!(numbers.len(), TRAITS.len() + toys);
+    assert_eq!(&numbers[..TRAITS.len()], &[born.bold, born.warm, born.touchy, born.jumpy, born.sunny, born.keen]);
+    assert_eq!(Traits::of_numbers(&numbers), Some(born.clone()));
+    assert_eq!(Traits::of_numbers(&numbers[1..]), None, "another count of numbers");
+    let mut odd = numbers.clone();
+    odd[2] = f64::NAN;
+    assert_eq!(Traits::of_numbers(&odd), None, "a number that is none");
+
+    // what the view tells: each trait by its name, the taste by the kind's name
+    let told = born.told();
+    assert_eq!(told["keen"].as_f64(), Some(born.keen));
+    for (name, taste) in spec().traits.tasted_names.iter().zip(&born.taste) {
+        assert_eq!(told["taste"][name].as_f64(), Some(*taste), "the taste of the {name}");
+    }
+    assert_eq!(standard.given(&json!({ "bold": told["bold"], "warm": told["warm"] })).unwrap().bold, born.bold);
+
+    // a mind takes its traits at its making, and one taste for each kind of toy
+    let mind = Mind::with_traits(PlaceholderBrain, HANDED, 3, born.clone()).expect("a mind with the traits given");
+    assert_eq!((&mind.traits, &mind.taste), (&born, &born.by_kind()));
+    assert_eq!(mind.trust, (spec().trust.start * born.bold).min(1.0), "the trust a life begins at, times `bold`");
+    assert_eq!(mind.repertoire.take, spec().repertoire.take * born.keen, "the chance of a word, times `keen`");
+    let plain = Mind::new(PlaceholderBrain, HANDED, 3).expect("a mind with no traits given");
+    assert_eq!(plain.traits, standard, "a mind given no traits is the standard Mochi");
+    assert_eq!((plain.trust, plain.repertoire.take), (spec().trust.start, spec().repertoire.take));
+    let mut short = born.clone();
+    short.taste.pop();
+    assert!(Mind::with_traits(PlaceholderBrain, HANDED, 3, short).is_err(), "a taste of another length is refused");
+    // a trust that begins above 1 begins at 1
+    let mut bold = standard.clone();
+    bold.bold = 1.0 / spec().trust.start + 1.0;
+    assert_eq!(Mind::with_traits(PlaceholderBrain, HANDED, 3, bold).unwrap().trust, 1.0);
 }

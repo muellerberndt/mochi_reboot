@@ -20,6 +20,7 @@ use mochi_mind::room::{
     SENSE_FLOATS,
 };
 use mochi_mind::spec::{spec, BODY, BOREDOM, NEEDS, RAW_NEEDS, RAYS, READINGS, SINCE, TOUCH};
+use mochi_mind::traits::Traits;
 use serde_json::Value;
 use std::f64::consts::{PI, TAU};
 use support::{EchoBrain, Fed, Lab, Taken};
@@ -65,6 +66,7 @@ fn mind(tuned: bool) -> Mind<EchoBrain, Fed> {
         EchoBrain::new(tuned),
         HANDED,
         Genes::born(),
+        Traits::standard(),
         Fed::default(),
         Fed::default(),
         &mut Seeded::new(7, STREAM_CALL),
@@ -448,11 +450,16 @@ fn the_room_tells_of_sleep_in_the_event_slept() {
     let lab = Lab::new(2);
     lab.place(2.0, 1.6, 0.0);
     lab.needs([0.1, 0.9, 0.2, 0.1, 0.0]);
-    let mut mind = mind(true);
+    // a mind with the genes it is born with, whose sleep holds no rest, and one whose genes
+    // give its sleep a rest
+    let (mut plain, mut mind) = (mind(true), mind(true));
+    assert_eq!((plain.gene.rest_every, plain.gene.consolidation), (0, Some(0.0)), "the genes a mind is born with");
+    (mind.gene.rest_every, mind.gene.consolidation) = (4, None);
     let slept = |got: &Sensed| got.events.contains(&Event::Slept);
     let awake = taken(&lab.moment());
     assert!(!slept(&awake) && awake.body[5] < 0.5);
     mind.moment(&awake).unwrap();
+    plain.moment(&awake).unwrap();
     assert_eq!(mind.asleep_for, 0);
 
     lab.act(&answers(&[("lie", "down")]), 0.0, 0.0);
@@ -462,12 +469,13 @@ fn the_room_tells_of_sleep_in_the_event_slept() {
         let got = taken(&t);
         assert_eq!(slept(&got), t.events().contains(&"slept"), "the adapter's event is the room's");
         mind.moment(&got).unwrap();
+        plain.moment(&got).unwrap();
         if slept(&got) {
             fell = Some(moment);
             assert!(got.body[5] > 0.5, "the body lies");
-            // the first moment asleep is a rest of the brain
-            assert_eq!(mind.asleep_for, 1);
-            assert!(mind.view.resting);
+            // the first moment asleep is a rest of the brain where its genes give it one
+            assert_eq!((mind.asleep_for, plain.asleep_for), (1, 1));
+            assert!(mind.view.resting && !plain.view.resting);
             break;
         }
     }
@@ -585,7 +593,7 @@ fn the_view_gives_places_in_the_rooms_frame() {
     mind.chance.feed(&[0.9]); // the draw against `recite`: no word, so the call is said
     mind.moment(&got).unwrap();
     assert!(mind.chance.spent());
-    let view: Value = serde_json::from_str(&view_json(&mind, &got.lit, [1.23456, 0.5])).unwrap();
+    let view: Value = serde_json::from_str(&view_json(&mind, &got.lit, [1.23456, 0.5], false)).unwrap();
 
     let pair = |v: &Value| [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()];
     let at = pair(&view["at"]);
@@ -626,6 +634,24 @@ fn the_view_gives_places_in_the_rooms_frame() {
     assert_eq!(view["fright"], false);
     assert_eq!(view["recall"], serde_json::json!({ "acts": {}, "wanted": null, "word": false, "event": null }));
     assert!(view["shown"].is_null(), "no hand shows a thing");
+    // what it was born with is told where the caller asks for it: each trait by its name, the
+    // taste by the name of the kind of toy
+    assert!(view.get("born").is_none());
+    mind.traits = Traits::born(7);
+    let told: Value = serde_json::from_str(&view_json(&mind, &got.lit, [0.0, 0.0], true)).unwrap();
+    let born = told["born"].as_object().expect("the view tells the traits");
+    let mut names: Vec<&str> = born.keys().map(|k| k.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["bold", "jumpy", "keen", "sunny", "taste", "touchy", "warm"]);
+    assert_eq!(born["bold"].as_f64(), Some(mind.traits.bold));
+    assert_eq!(born["sunny"].as_f64(), Some(mind.traits.sunny));
+    let taste = born["taste"].as_object().expect("the taste by the kind's name");
+    assert_eq!(taste.len(), spec().traits.tasted.len());
+    for (kind, value) in spec().traits.tasted.iter().zip(&mind.traits.taste) {
+        assert_eq!(taste[&spec().kinds[*kind]].as_f64(), Some(*value), "the taste of the kind {kind}");
+    }
+    assert_eq!(taste["ball"].as_f64(), Some(mind.traits.taste[0]), "the first kind of the contract's taste is the ball");
+    mind.traits = Traits::standard();
     // the utterance begun at this moment: its code as the voice takes it, and what it is
     assert_eq!(view["said"]["what"], "call");
     let code: Vec<f64> = view["said"]["code"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
@@ -638,7 +664,7 @@ fn the_view_gives_places_in_the_rooms_frame() {
     // at the next moment nothing begins, and the view names no utterance
     mind.brain.answers = answers(&[]);
     mind.moment(&got).unwrap();
-    let view: Value = serde_json::from_str(&view_json(&mind, &got.lit, [0.0, 0.0])).unwrap();
+    let view: Value = serde_json::from_str(&view_json(&mind, &got.lit, [0.0, 0.0], false)).unwrap();
     assert!(view.get("said").is_none());
 
     // a focus that chose no thing: `seen` tells whether its cell of the map is in view
@@ -647,12 +673,12 @@ fn the_view_gives_places_in_the_rooms_frame() {
         mind.brain.focus = Some(Focus { place, held: 1, salience: 0.1 });
         mind.moment(&got).unwrap();
         assert_eq!(mind.attended.1, false, "the focus chose no thing");
-        let view: Value = serde_json::from_str(&view_json(&mind, &got.lit, [0.0, 0.0])).unwrap();
+        let view: Value = serde_json::from_str(&view_json(&mind, &got.lit, [0.0, 0.0], false)).unwrap();
         assert_eq!(view["focus"]["seen"].as_bool(), Some(in_view));
     }
     mind.brain.focus = None;
     mind.moment(&got).unwrap();
-    let view: Value = serde_json::from_str(&view_json(&mind, &got.lit, [0.0, 0.0])).unwrap();
+    let view: Value = serde_json::from_str(&view_json(&mind, &got.lit, [0.0, 0.0], false)).unwrap();
     assert!(view["focus"].is_null());
 }
 

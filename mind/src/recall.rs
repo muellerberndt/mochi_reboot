@@ -9,7 +9,10 @@
 //!   slot it holds the share of the word's paid windows each answer was given in. A treat within
 //!   `pay_window` moments of the word binds the trick of the window. The first paid window is
 //!   taken as it was, a later one moves the tape toward it. The binding's hold grows with every
-//!   paid window and falls when the tape was followed and nothing came.
+//!   paid window and falls when the tape was followed and nothing came. A fright within those
+//!   moments binds a stop in the same way: the tape of a body at rest. A shouted word is a
+//!   word and a fright in one, so shouting a word makes it a stop, which a word said calmly
+//!   then shows for as long as its hold lasts.
 //! * What it names: a tally a kind, moved at a hearing where the hand showed a thing of it,
 //!   then or a little before (the mind keeps what was shown for `name_before` moments; the
 //!   eyes rest on the thing or on the hand at it). A word with a tally of `name_show` wants
@@ -188,6 +191,8 @@ pub struct Wanted {
 pub enum Did {
     /// A treat bound the trick of a window to a word.
     Bound,
+    /// A fright bound a stop to a word.
+    Stopped,
     /// A tape was followed and not paid: its hold fell.
     Faded,
     /// A word's tally of a kind moved.
@@ -198,6 +203,7 @@ impl Did {
     pub fn name(self) -> &'static str {
         match self {
             Did::Bound => "bound",
+            Did::Stopped => "stopped",
             Did::Faded => "faded",
             Did::Named => "named",
         }
@@ -504,6 +510,53 @@ impl Recall {
             window.shown = true;
         }
         self.event = Some(Did::Bound);
+    }
+
+    /// A fright. Within the pay window of the word on the ear it binds a stop to the word: the
+    /// tape of a body at rest in every stretch, bound as a paid window binds its trick. A
+    /// shouted word is a word and a fright in one, and its fright comes with no moment in the
+    /// word's window, so it holds a stop from its first shout on. A word that names a kind
+    /// takes no stop.
+    pub fn fright(&mut self) {
+        let lay = layout();
+        let Some(window) = &self.window else {
+            return;
+        };
+        if window.paid || window.rows.len() > self.rule.pay_window {
+            return;
+        }
+        let k = window.k;
+        if self.named(k).is_some() {
+            return;
+        }
+        if !self.bound(k) {
+            // what it held has faded: the stop is taken as it is
+            self.tape[k].iter_mut().for_each(|v| *v = 0.0);
+        }
+        let mut rest = vec![0.0; lay.answers];
+        for s in 0..SLOTS {
+            rest[lay.starts[s] + lay.resting[s] as usize] = 1.0;
+        }
+        let rate = self.rule.rate;
+        for b in 0..lay.bins {
+            let held = &mut self.tape[k][b * lay.answers..(b + 1) * lay.answers];
+            if held.iter().any(|v| *v != 0.0) {
+                for (v, given) in held.iter_mut().zip(&rest) {
+                    *v += rate * (given - *v);
+                }
+            } else {
+                held.copy_from_slice(&rest);
+            }
+        }
+        self.hold[k] += self.rule.gain * (1.0 - self.hold[k]);
+        self.paid[k] += 1;
+        self.name[k].iter_mut().for_each(|v| *v = 0.0);
+        self.wanted = None;
+        if let Some(window) = &mut self.window {
+            window.paid = true;
+            window.shown = true;
+        }
+        self.event = Some(Did::Stopped);
     }
 
     /// The answers of a moment, whether a thing of the wanted kind was reached at it, and

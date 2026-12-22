@@ -58,16 +58,24 @@ class Recorder:
                             led=np.array(self.led))
 
 
-def load(patterns: str, most: int | None = None, seed: int = 0) -> dict:
+def load(patterns: str, most: int | None = None, seed: int = 0, only=None) -> dict:
     """The rows of every file that matches `patterns` (globs joined by commas), side by side;
-    with `most`, a uniform sample of that many rows."""
+    with `most`, a uniform sample of that many rows; with `only`, the rows of these habits of
+    the mother and no others."""
     paths = sorted(p for pattern in patterns.split(",") if pattern for p in glob.glob(pattern))
     if not paths:
         raise ValueError(f"no rows at {patterns!r}")
-    parts = [np.load(p, allow_pickle=False) for p in paths]
-    out = {key: np.concatenate([part[key] for part in parts]) for key in
-           ("rows", "labels", "own", "doing", "led")}
-    out["life"] = np.concatenate([np.full(len(part["labels"]), k) for k, part in enumerate(parts)])
+    keys = ("rows", "labels", "own", "doing", "led")
+    parts = []
+    for k, path in enumerate(paths):
+        part = np.load(path, allow_pickle=False)
+        kept = (np.ones(len(part["labels"]), dtype=bool) if not only
+                else np.isin(part["doing"], list(only)))
+        parts.append({**{key: part[key][kept] for key in keys},
+                      "life": np.full(int(kept.sum()), k)})
+    out = {key: np.concatenate([part[key] for part in parts]) for key in keys + ("life",)}
+    if not len(out["labels"]):
+        raise ValueError(f"no rows of the habits {only!r} at {patterns!r}")
     if most is not None and len(out["labels"]) > most:
         keep = np.sort(np.random.default_rng(seed).choice(len(out["labels"]), most, replace=False))
         out = {key: value[keep] for key, value in out.items()}

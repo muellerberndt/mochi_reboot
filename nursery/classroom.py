@@ -13,7 +13,8 @@ draws every row alike, 1 draws every answer of a slot equally often). Taking the
 one moment in a hundred, and rows drawn alike teach the brain to hold its mouth still. A row is
 also drawn more often the more seldom the habit it shows (`--habits`, the same power on the
 inverse share of the habit among the habits): fleeing a hand is one moment in a hundred, and its
-answers are as common as walking.
+answers are as common as walking. `--only flee,come` teaches and scores the rows of the named
+habits alone: a test of whether a brain can learn them at all.
 `--eta` gives the lesson's step for each pass, the bias step a tenth of it. With `--rest` every
 lesson starts from rest; without it a lesson's rows start from the activity the lesson before
 left, as a moment of a life starts from the moment before.
@@ -99,8 +100,9 @@ def classroom(a) -> None:
         brain = compose(a.seed, a.size, a.coding, **json.loads(a.compose))
     if json.loads(a.retune):
         brain.retune(**json.loads(a.retune))
-    data = load(a.rows, most=a.most or None, seed=a.seed)
-    held = load(a.held) if a.held else None
+    only = [h for h in a.only.split(",") if h]
+    data = load(a.rows, most=a.most or None, seed=a.seed, only=only)
+    held = load(a.held, only=only) if a.held else None
     n = len(data["labels"])
     chance = chances(data["labels"], a.balance, data["doing"], a.habits)
     etas = [float(v) for v in a.eta.split(",") if v]
@@ -165,6 +167,7 @@ if __name__ == "__main__":
                    help="the power a row's chance grows by with the rarity of its habit")
     p.add_argument("--eta", default="", help="the lesson's step for each pass, such as 0.003,0.001")
     p.add_argument("--most", type=int, default=0, help="teach from a sample of this many rows")
+    p.add_argument("--only", default="", help="teach and score the rows of these habits alone, such as flee,come")
     p.add_argument("--report-every", type=int, default=200)
     p.add_argument("--keep", default="best", choices=["best", "last"])
     p.add_argument("--rest", action="store_true", help="every lesson starts from rest")

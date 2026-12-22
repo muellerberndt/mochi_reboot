@@ -1,45 +1,74 @@
 """Records what the parity checks of the Rust mind replay.
 
     python mind/check/record.py                 # writes mind/tests/fixtures/
-    python mind/check/record.py --only coding   # one part: coding, recall, led, alone, bare, made or made_plain
+    python mind/check/record.py --only coding   # one part: coding, recall, led, alone, bare, made, made_plain or born
     python mind/check/record.py --check         # says whether the record is of this reference
 
 Run it with a Python that holds the library the nursery composes its brain on. It reads the
 reference mind from `nursery/` and the contract from `spec/` under `--root` (the tree this
 crate lies in, where none is given) and changes nothing there.
 
-Seven records are written:
+Eight records are written:
 
   coding.json.z   values of the coding functions (`nursery/contract.py`), of the two codes of the
-                  library the contract builds on, and of the repertoire on scripted hearings
+                  library the contract builds on, of the repertoire on scripted hearings, and
+                  of the born traits: the order of their table, the generator on some seeds and
+                  streams, and the traits of some seeds
   recall.json.z   what `nursery/recall_check.py` hears and what each of its lines gives (the
-                  takes of its words, and the memory of heard words after every hearing, treat
-                  and reading of a tape); windows of answers with what `recall.stretches` and
-                  `recall.trick` make of them; and a script of hearings, moments and treats with
-                  the memory after each
+                  takes of its words, and the memory of heard words after every hearing, treat,
+                  fright and reading of a tape); windows of answers with what `recall.stretches`
+                  and `recall.trick` make of them; and scripts of hearings, moments, treats and
+                  frights with the memory after each
   led.life        a life of the reference mind in the flat room: a small brain on the tuned
                   coding, the mother leading, a keeper of mixed temper (it calls, names toys,
                   chases, asks for tricks and things, gives treats), two changes of room, a sleep
+                  with the born gene `rest_every` (no rest), and sharp sounds: the body's start
+                  at a fright comes over the mother's answers. A word is shouted (said, and a
+                  sharp sound with it), which binds a stop to it, and said calmly later, when
+                  the sense shows the mother a body at rest
   alone.life      a small brain on the plain coding acting alone, with other genes (a word's
-                  heat, the rouse, the ear's gain, the chance to recite), a rough keeper, and a
-                  room that ran more than one moment between two it gave
+                  heat, the rouse, the ear's gain, the chance to recite, a start of three
+                  moments, a rest in seven moments of a sleep that the born consolidation of 0
+                  leaves out), a rough keeper, sharp sounds, and a room that ran more than one
+                  moment between two it gave
   bare.life       a small brain on the tuned coding acting alone with the genes `ring`,
-                  `heart` and `recall` off
+                  `heart` and `recall` off: a fright starts the body whatever the gene `heart`,
+                  and binds no stop with the gene `recall` off
   made.life       a made-up brain on the tuned coding (`Made`): a brain of no learning that
                   answers the mind's calls so that the rules a small brain's short life leaves
                   unmet are met, in a room of the other hand and then in one of this hand, with a
                   repertoire of few traces, a hand that moves by rule (`Hand`) and the gene
-                  `taught_by` at "player"
+                  `taught_by` at "player". After the hand's script: a word that holds a trick
+                  with a hand's fright in its window, a treat and a fright in one moment of
+                  another word's window, sharp sounds on each side of the bound of a fright,
+                  a shouted word, the same word said calmly and a fright in its window, a toy
+                  it takes and holds until a fright opens its mouth, and a sleep of some
+                  moments. It is the one life with the gene `consolidation` at None, which
+                  leaves the brain's own, and so the one life with rests: one moment in three
+                  of its sleep
   made_plain.life the made-up brain on the plain coding, composed with no sense `heart` and no
                   sense `recall`, with no arousal and no surprise, an act that awaits its outcome
-                  at the start and the gene `repertoire` off
+                  at the start, the gene `repertoire` off and the gene `startle` at 0 (a fright
+                  stops no body); its recall memory holds the consolidation the mind is born
+                  with
+  born.life       the made-up brain on the tuned coding with the traits of the seed
+                  (`contract.born`): the hand's script, and after it a hand that nears the body
+                  at a speed between the bound of a fright for this Mochi and the bound for
+                  the Mochi the nursery schools, then one past both. Each trait moves a number
+                  of this life: the trust it begins at, what a stroke, a treat, a calm hand, a
+                  fright and a hit with the hand close do to it, the mood, the curiosity for a
+                  toy in view, the length of the start, and the chance that a heard sound is
+                  taken up as a word
 
 A life holds, moment by moment, everything the mind takes from outside (the room's sensed fields
 at the precision the physical room gives them, its events, the heard codes, each answer of a
-call on the brain, the numbers its chance drew, what a keeper laid into its memory) and
+call on the brain, the numbers its chance drew, what a keeper laid into its memory, each
+sharp sound) and
 everything the reference mind made of it (the map's things in the body's frame, the pay, the
 mood and the trust, the rest, the head's bearing, what was said, the memory of heard words, each
-sense's row). The rows of the senses the mind makes, and each thing's bearing, distance and
+sense's row, the answers before and after the body's start at a fright). A life's record
+names the traits its mind was made with, the standard ones in every life but `born`. The rows
+of the senses the mind makes, and each thing's bearing, distance and
 look, are written in full at one moment in `--rows-every` (a life's own number where its plan
 names one) and at a rest; at every moment a weighted sum of each is written. `--rows-every 1`
 with no number in the plans writes all of them.
@@ -65,14 +94,14 @@ HERE = pathlib.Path(__file__).resolve().parent
 REFERENCE = ["nursery/mind.py", "nursery/contract.py", "nursery/repertoire.py", "nursery/recall.py",
              "nursery/recall_check.py", "nursery/flat.py", "nursery/mother.py", "nursery/keeper.py",
              "nursery/compose.py", "spec/interface.json"]
-PARTS = ("coding", "recall", "led", "alone", "bare", "made", "made_plain")
+PARTS = ("coding", "recall", "led", "alone", "bare", "made", "made_plain", "born")
 MAGIC = b"MOCHI-LIFE\x01"
 TYPES = {"u8": ("<u1", 0), "i8": ("<i1", 1), "u16": ("<u2", 2), "i32": ("<i4", 3),
          "f32": ("<f4", 4), "f64": ("<f8", 5)}
-T_MOVE, T_HEAR, T_MOMENT, T_LAY = 1, 2, 3, 4
+T_MOVE, T_HEAR, T_MOMENT, T_LAY, T_SCOLD = 1, 2, 3, 4, 5
 SAID = {None: 0, "paid": 1, "word": 2, "call": 3, "said": 4, "heard": 5, "babble": 6}
 SOURCE = {None: -1, "said": 0, "heard": 1, "babble": 2}
-DID = {None: 0, "bound": 1, "faded": 2, "named": 3}    # what the memory of heard words did
+DID = {None: 0, "bound": 1, "faded": 2, "named": 3, "stopped": 4}    # what the memory of heard words did
 MADE = ("ring", "eyes", "gaze", "rays", "body", "heart", "recall")   # the senses whose rows the mind makes
 EVENTS = ("hopped", "took", "dropped", "treat", "stroke", "hit", "slept", "lifted")   # the events the mind reads
 GOLDEN = 0.6180339887498949
@@ -97,40 +126,95 @@ GOLDEN = 0.6180339887498949
 # moments `hits` names it is said to tell a hit and to take the pay given with the moment, as
 # where the body runs into a thing with the hand elsewhere. Before the moments `treats` names the
 # player's button is pressed. After the moments `says` names the keeper's word of a kind is
-# said.
+# said. Before the moments `scolds` names a sharp sound reaches the mind (`Mind.scold`), ahead
+# of the change of room where the moment holds one. `acts` are answers the made-up brain is told
+# to give at a moment, by the names of the slot and of the answer. After the moments `gives`
+# names, a toy light enough to carry is laid at the body's mouth, where a take answered at that
+# moment closes on it. The words 19 to 23 of the keeper's table are words the keeper itself
+# never says. `held` is the consolidation of
+# the made-up brain's recall memory, which has none where no number is given. `traits` True
+# gives the mind the traits of the life's seed (`contract.born`), and the standard ones are
+# given otherwise. `take_times` is a factor on the chance the mind's repertoire was made with
+# (the contract's, times the trait `keen`), for a life short of hearings. `hand_more` are steps
+# of the hand after its script. `meets` names the tallies the life is written for: a life that
+# leaves one of them at 0 is not written.
 LIVES = {
     "led": {"coding": "tuned", "mode": "led", "moments": 300, "rooms": 3, "rows": 16, "genes": {}, "take": None,
             "temperature": None, "needs": [0.55, 0.2, 0.3, 0.85, 0.0], "tired": 0.72, "trust": 0.7,
-            "lifts": [40, 150],
+            # sharp sounds: with a word, too soon after that fright, at a change of room, in
+            # the sleep, and at the moment 205, where the mother drives and the start stops her
+            # drive
+            "lifts": [40, 150], "scolds": [20, 26, 100, 160, 205, 250],
+            # a word shouted at the moment 20, and said calmly later
+            "says": {"19": 19, "60": 19},
+            "meets": ["scold_fright", "scold_early", "scold_moved", "start_asleep", "start_drive", "stopped",
+                      "stop_shout", "stop_sound", "stop_shown"],
             "keeper": {"temper": "mixed", "hand_every": 20, "hand_for": [25, 50], "ask_every": [8, 20],
                        "comes": [3, 8]}},
     "alone": {"coding": "plain", "mode": "alone", "moments": 120, "rooms": 2,
               "genes": {"word_heat": 1.6, "rouse": 0.3, "ear_gain": 0.8, "recite": 0.6, "ear_hold": 2,
-                        "ear_echo": 9, "voice_hold": 3, "voice_gap": 4, "rest_every": 7,
+                        "ear_echo": 9, "voice_hold": 3, "voice_gap": 4, "rest_every": 7, "startle": 3,
                         "curiosity": 0.4, "curiosity_cap": 0.6, "curiosity_relief": 0.3,
                         "near": 0.35, "ahead": 0.3},
               "take": 0.25, "temperature": 1.0, "needs": [0.3, 0.5, 0.6, 0.85, 0.0], "tired": None,
-              "trust": 0.5, "passed": [1, 1, 2, 1, 3], "lifts": [0, 70],
+              "trust": 0.5, "passed": [1, 1, 2, 1, 3], "lifts": [0, 70], "scolds": [30, 34, 100],
+              "meets": ["scold_fright", "scold_early", "asleep"],
               "keeper": {"temper": "rough", "hand_every": 10, "hand_for": [20, 40], "ask_every": [6, 14]}},
     "bare": {"coding": "tuned", "mode": "alone", "moments": 40, "rooms": 1,
              "genes": {"ring": False, "heart": False, "recall": False}, "take": None, "temperature": 1.0,
              "needs": [0.3, 0.2, 0.6, 0.5, 0.0], "tired": None, "lifts": [10, 12], "says": {"6": 3, "9": 3, "22": 8},
+             "scolds": [30, 36], "meets": ["frights", "scold_fright", "scold_early", "start_again"],
              "keeper": {"temper": "rough", "hand_every": 6, "hand_for": [30, 40]}},
-    "made": {"coding": "tuned", "mode": "alone", "brain": "made", "moments": 72, "rooms": 2, "moves": [28],
+    "made": {"coding": "tuned", "mode": "alone", "brain": "made", "moments": 110, "rooms": 2, "moves": [28],
              "handed": [-1.0, 1.0],
              "genes": {"rouse": 0.4, "word_heat": 1.3, "curiosity_relief": 0.02, "recite": 0.5,
-                       "ear_hold": 2, "ear_echo": 5, "voice_hold": 1, "voice_gap": 1, "taught_by": "player"},
+                       "ear_hold": 2, "ear_echo": 5, "voice_hold": 1, "voice_gap": 1, "taught_by": "player",
+                       "rest_every": 3, "consolidation": None},
+             "held": 1.5,
              "take": 0.5, "temperature": None, "needs": [0.4, 0.2, 0.9, 0.5, 0.0], "tired": None,
              "traces": 5, "mood": 0.99, "hand": True, "lifts": [57, 59, 71], "hits": {"42": 0.2, "71": 1.6},
              "treats": [71],
+             # the word of a trick the keeper laid (17), and the lift of the moment 57 in its
+             # window; a word it was paid for in this life (8), said two moments ahead of the
+             # treat and the lift of the moment 71; the first word shouted at the moment 81,
+             # which leaves its tape a stop, said calmly after the start, and the fright of the
+             # moment 92 in its window
+             "says": {"55": 17, "69": 8, "80": 17, "87": 17},
+             # with the hand at its first fright and at a lift; then with no hand in the room:
+             # sooner than a fright may come again, at the last moment it may not and at the
+             # first it may, with a toy in the mouth, and asleep
+             "scolds": [4, 59, 76, 80, 81, 92, 103],
+             "acts": {"82": {"drive": "back", "hop": "hop"}, "88": {"mouth": "take"},
+                      **{str(t): {"mouth": "hold"} for t in range(89, 98)},
+                      **{str(t): {"lie": "down"} for t in range(98, 110)}},
+             "gives": [88],
+             "meets": ["rests", "stopped", "stop_shout", "stop_trick", "stop_again", "stop_hand", "stop_sound",
+                       "stop_shown", "fright_paid", "scold_fright", "scold_early", "scold_last", "scold_tie",
+                       "scold_both", "scold_lift", "start_again", "start_held", "start_dropped", "start_asleep",
+                       "company_leaving"],
              "keeper": {"temper": "kind", "hand_every": 10 ** 9, "ask_every": [5, 9]}},
     "made_plain": {"coding": "plain", "mode": "alone", "brain": "made", "moments": 24, "rooms": 2,
                    "pending": 3, "arousal": False, "surprise": False, "without": ["heart", "recall"],
+                   "held": 0.0,
                    "genes": {"rouse": 0.4, "repertoire": False, "ear_hold": 2, "ear_echo": 5,
-                             "voice_hold": 1, "voice_gap": 1},
+                             "voice_hold": 1, "voice_gap": 1, "startle": 0},
                    "take": None, "temperature": None, "needs": [0.4, 0.2, 0.9, 0.5, 0.0], "tired": None,
-                   "mood": 0.004, "hand": True, "lifts": [4],
+                   "mood": 0.004, "hand": True, "lifts": [4], "scolds": [16], "meets": ["frights", "scold_early"],
                    "keeper": {"temper": "kind", "hand_every": 10 ** 9}},
+    "born": {"coding": "tuned", "mode": "alone", "brain": "made", "moments": 70, "rooms": 1, "traits": True,
+             # a curiosity small enough that the boredom of the room outlasts the life: the pay
+             # of curiosity is bounded by neither, and the taste for a toy in view shows in it
+             "genes": {"rouse": 0.4, "ear_hold": 2, "ear_echo": 5, "voice_hold": 1, "voice_gap": 1,
+                       "curiosity": 0.03, "curiosity_relief": 0.05},
+             # the chance of a heard sound at 1500 times the mind's own, so that some draws fall
+             # between the chance of this Mochi and the chance at a `keen` of 1
+             "take": None, "take_times": 1500.0, "temperature": None, "needs": [0.4, 0.2, 0.9, 0.5, 0.0],
+             "tired": None, "traces": 5, "hand": True, "hits": {"16": 0.2},
+             # the hand nears the body at 2.2 metres a second, then at 2.5
+             "hand_more": [["ahead", 0.6], ["creep", 0.22], ["none"], ["ahead", 0.62], ["creep", 0.25], ["none"]],
+             "meets": ["frights", "jumpy_decided", "start_other", "starts", "trust_gains", "trust_losses",
+                       "company", "hurt", "tasted", "keen_decided"],
+             "keeper": {"temper": "kind", "hand_every": 10 ** 9, "ask_every": [5, 9]}},
 }
 
 
@@ -256,8 +340,10 @@ class Followed:
 # -- the coding functions
 
 def coding(out: pathlib.Path) -> dict:
-    from contract import (EAR, LOOK, NEED_CENTRES, READINGS, SPEC, WORDS, adapted, along, around, bells,
-                          body_tuned, keyed, look_read, look_rows, made_up, near, rays_tuned, sounded, wrap)
+    from contract import (EAR, LOOK, NEED_CENTRES, READINGS, SPEC, TASTED, TRAITS, WORDS, Seeded, adapted, along,
+                          around, bells, body_tuned, keyed, look_read, look_rows, made_up, near, rays_tuned,
+                          sounded, standard, wrap)
+    from contract import born as traits_of
     from repertoire import Repertoire
 
     rng = np.random.default_rng(20261222)
@@ -368,6 +454,20 @@ def coding(out: pathlib.Path) -> dict:
         scripts.append({"name": name, "rules": rules, "steps": steps, "heard": int(repertoire.heard),
                         "words": int(repertoire.word.sum())})
     case["repertoire"] = scripts
+
+    # what a Mochi is born with: the order of the table (one draw a trait), the generator on
+    # some seeds and streams, and the traits of some seeds
+    stream = int(SPEC["mind"]["traits"]["draw"]["stream"])
+    seeded = []
+    for seed, flow in ((7, stream), (0, 0), (0, stream), (1, stream), (2 ** 32 - 1, 77), (123456789, 5)):
+        chance = Seeded(seed, flow)
+        seeded.append({"seed": seed, "stream": flow, "state": f"{chance.state:016x}",
+                       "uniform": [chance.uniform() for _ in range(5)]})
+    case["traits"] = {"order": list(TRAITS), "tasted": [int(kind) for kind in TASTED], "stream": stream,
+                      "bounds": {name: [float(rule["low"]), float(rule["high"])] for name, rule in TRAITS.items()},
+                      "standard": standard(), "seeded": seeded,
+                      "born": [{"seed": seed, "traits": traits_of(seed)}
+                               for seed in (0, 1, 2, 3, 4, 7, 11, 12345, 2 ** 31 - 1, 2 ** 32 - 1)]}
     text = json.dumps(case).encode()
     (out / "coding.json.z").write_bytes(zlib.compress(text, 9))
     return {"file": "coding.json.z", "bytes": (out / "coding.json.z").stat().st_size,
@@ -381,7 +481,8 @@ class Scripted:
     """A repertoire and a memory of heard words that go through a script. Each step is kept with
     what the memory held after it; `met` counts the cases the script came through."""
 
-    MET = ("bound", "faded", "named", "gone", "gone_close", "gone_shift", "wanted", "reached", "shown", "taught")
+    MET = ("bound", "stopped", "faded", "named", "gone", "gone_close", "gone_shift", "wanted", "reached", "shown",
+           "taught")
 
     def __init__(self, takes: list, seed: int, rules: dict) -> None:
         import recall as memory
@@ -431,25 +532,29 @@ class Scripted:
         self.met["taught"] += 1
         self._after({"op": "call", "k": k, "kind": kind, "tally": tally})
 
-    def live(self, answers, told: list, treat: bool, reached: bool, spoke: bool) -> None:
+    def live(self, answers, told: list, treat: bool, reached: bool, spoke: bool, fright: bool = False) -> None:
+        """A moment in the order of the mind: the room's events, a treat, a fright, the sense,
+        the answers."""
         m = self.m
         self.met["shown"] += int(bool(m.shown()["acts"]))
         m.happened(set(told))
         if treat:
             m.treat()
+        if fright:
+            m.fright()
         sense = weighted(m.read())
         self.met["wanted"] += int(m.wanted is not None)
         self.met["reached"] += int(reached and m.wanted is not None)
         m.moment(answers, reached, spoke)
         self._after({"op": "live", "answers": [int(v) for v in answers], "events": told, "treat": treat,
-                     "reached": reached, "spoke": spoke, "sense": sense})
+                     "fright": fright, "reached": reached, "spoke": spoke, "sense": sense})
 
     def _after(self, step: dict) -> None:
         from contract import SLOTS
 
         m = self.m
         shown, w, followed = m.shown(), m.window, m.followed()
-        for did in ("bound", "faded", "named"):
+        for did in ("bound", "stopped", "faded", "named"):
             self.met[did] += int(m.event == did)
         step["after"] = [
             DID[m.event], [shown["acts"].get(s, -1) for s in range(len(SLOTS))], int(shown["word"]),
@@ -465,8 +570,8 @@ class Scripted:
 
 def word_memory(out: pathlib.Path) -> dict:
     """The lines of `nursery/recall_check.py` with what each hears and what the memory holds
-    after it, windows of answers with their stretches and tricks, and a script of hearings,
-    moments and treats."""
+    after it, windows of answers with their stretches and tricks, and scripts of hearings,
+    moments, treats and frights."""
     import contextlib
     import io
     import re
@@ -478,9 +583,9 @@ def word_memory(out: pathlib.Path) -> dict:
     from repertoire import Repertoire
 
     takes: list = []      # every take the lines hear, as the word table holds it
-    events: list = []     # what the memory held after a hearing, a treat, a silence, a tape read
+    events: list = []     # what the memory held after a hearing, a treat, a fright, a silence, a tape read
     own = (keeper.Words.take, recall_check.Life.__init__, recall_check.Life.hear, recall_check.Life.tape,
-           memory.Recall.treat, memory.Recall.forget)
+           memory.Recall.treat, memory.Recall.forget, memory.Recall.fright)
 
     def held(m) -> dict:
         return {"event": m.event, "hold": m.hold.tolist(), "paid": [int(v) for v in m.paid],
@@ -496,11 +601,12 @@ def word_memory(out: pathlib.Path) -> dict:
         self.repertoire.rng = Drawn(self.repertoire.rng)
         events.append({"at": "life"})
 
-    def heard(self, word):
-        k = own[2](self, word)
+    def heard(self, word, shown=None):
+        k = own[2](self, word, shown)
         r, m = self.repertoire, self.recall
-        shown, w = m.shown(), m.window
+        kind, shown, w = shown, m.shown(), m.window
         events.append({"at": "hear", "word": int(word), "take": len(takes) - 1, "draws": r.rng.taken(),
+                       "shown": None if kind is None else int(kind),
                        "trace": int(k), "depth": r.depth.tolist(), "words": [bool(v) for v in r.word],
                        "acts": [shown["acts"].get(s, -1) for s in range(len(SLOTS))],
                        "wanted": None if m.wanted is None else [int(m.wanted[0]), int(m.wanted[1]), float(m.wanted[2])],
@@ -523,15 +629,20 @@ def word_memory(out: pathlib.Path) -> dict:
         own[5](self)
         events.append({"at": "forget", **held(self)})
 
+    def frightened(self) -> None:
+        own[6](self)
+        events.append({"at": "fright", **held(self)})
+
     (keeper.Words.take, recall_check.Life.__init__, recall_check.Life.hear, recall_check.Life.tape,
-     memory.Recall.treat, memory.Recall.forget) = take, begun, heard, tape, treated, silent
+     memory.Recall.treat, memory.Recall.forget, memory.Recall.fright) = (
+        take, begun, heard, tape, treated, silent, frightened)
     try:
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             failed = recall_check.main()
     finally:
         (keeper.Words.take, recall_check.Life.__init__, recall_check.Life.hear, recall_check.Life.tape,
-         memory.Recall.treat, memory.Recall.forget) = own
+         memory.Recall.treat, memory.Recall.forget, memory.Recall.fright) = own
     printed = [re.split(r" {2,}", line.rstrip()) for line in said.getvalue().splitlines() if line.strip()]
     if failed or any(len(parts) != 4 or parts[3] != "ok" for parts in printed[:-1]) or len(printed[-1]) != 1:
         raise RuntimeError("the reference's own lines of the word memory do not hold:\n" + said.getvalue())
@@ -563,8 +674,8 @@ def word_memory(out: pathlib.Path) -> dict:
         tricks.append({"answers": answers.tolist(), "marks": marks.tolist(),
                        "out": memory.trick(answers, marks).tolist()})
 
-    # a script by chance: hearings, moments, treats, silences and what a keeper lays, on a small
-    # repertoire
+    # a script by chance: hearings, moments, treats, frights, silences and what a keeper lays, on
+    # a small repertoire
     long = Scripted(takes, 9, {"agree": 0.75, "fade": 0.97, "take": 0.2, "most": 2, "traces": 4})
     for _ in range(320):
         u = float(rng.random())
@@ -591,7 +702,8 @@ def word_memory(out: pathlib.Path) -> dict:
             if "took" in told and "dropped" in told:
                 told.remove("dropped")
             treat = bool(rng.random() < 0.1)
-            long.live(answers, told, treat, bool(rng.random() < 0.08), bool(rng.random() < 0.08))
+            fright = bool(rng.random() < 0.05)
+            long.live(answers, told, treat, bool(rng.random() < 0.08), bool(rng.random() < 0.08), fright)
 
     # a script by rule, on a repertoire of two traces that takes no word: a trace goes while its
     # own word's window is open, then one below the trace of the open window
@@ -666,10 +778,51 @@ def word_memory(out: pathlib.Path) -> dict:
     edge(edges.m.followed() == 0.5, "a tape followed by half")
     edges.forget()
     edge(abs(edges.m.hold[2] - 0.9 * float(rule["fade"])) < 1e-12, "a tape followed by half fades")
+    # a fright with no word on the ear binds nothing
+    rest, met = taped(memory.RESTING)[0], edges.met
+    edges.live(walk, [], False, False, False, True)
+    edge(met["stopped"] == 0, "a fright with no word on the ear")
+    # a shouted word: the fright comes with no answer in the window, where a treat binds nothing
+    edges.hear(fourth, None, [])
+    edge(edges.m.wanted is not None and not edges.m.window["answers"], "a new word wants the hand")
+    paid = met["bound"]
+    edges.live(walk, [], True, False, False, True)
+    edge(met["stopped"] == 1 and met["bound"] == paid and edges.m.bound(3) and edges.m.wanted is None
+         and edges.m.paid[3] == 1 and (edges.m.tape[3] == rest).all()
+         and edges.m.hold[3] == float(rule["gain"]), "a shouted word holds a stop")
+    # the window is paid: neither a treat nor a second fright binds in it
+    edges.live(walk, [], True, False, False, True)
+    edge(met["stopped"] == 1 and met["bound"] == paid and edges.m.paid[3] == 1, "a paid window takes no second stop")
+    # a fright at the last moment of the pay window binds
+    edges.hear(fourth, None, [])
+    for _ in range(int(rule["pay_window"])):
+        edges.live(walk, [], False, False, False)
+    edge(len(edges.m.window["answers"]) == int(rule["pay_window"]) and not edges.m.window["paid"], "a full pay window")
+    edges.live(walk, [], False, False, False, True)
+    edge(met["stopped"] == 2 and edges.m.paid[3] == 2 and edges.m.window is None
+         and (edges.m.tape[3] == rest).all(), "a fright at the end of the pay window binds a stop")
+    # a word that names a kind takes no stop
+    edges.hear(first, None, [])
+    edges.live(walk, [], False, False, False, True)
+    edge(met["stopped"] == 2 and edges.m.named(0) == ball and not edges.m.bound(0), "a word that names a kind takes no stop")
+    # a fright on a word that holds a trick moves every stretch toward the stop
+    edges.hear(second, None, [])
+    trick_ = edges.m.tape[1].copy()
+    edge(edges.m.bound(1) and not (trick_ == rest).all(axis=1).any(), "a word that holds a trick")
+    edges.live(walk, [], False, False, False, True)
+    edge(met["stopped"] == 3 and np.allclose(edges.m.tape[1], trick_ + float(rule["rate"]) * (rest - trick_), atol=1e-15)
+         and not np.array_equal(edges.m.tape[1], trick_), "a stop moves a trick toward rest")
+    # a tape whose hold fell under what shows is cleared before the stop is taken
+    edges.teach(2, taped(hop), 0.3, 1)
+    edges.hear(third, None, [])
+    edge(not edges.m.bound(2) and edges.m.tape[2].any(), "a tape that shows nothing")
+    edges.live(walk, [], False, False, False, True)
+    edge(met["stopped"] == 4 and (edges.m.tape[2] == rest).all() and edges.m.paid[2] == 2
+         and abs(edges.m.hold[2] - (0.3 + float(rule["gain"]) * 0.7)) < 1e-12, "a faded tape is cleared before a stop")
 
     for name, script, wanted in (("long", long, [case for case in Scripted.MET if case != "gone_close"]),
                                  ("short", short, ("gone_close", "gone_shift", "bound")),
-                                 ("edges", edges, ("bound", "faded", "wanted", "taught"))):
+                                 ("edges", edges, ("bound", "stopped", "faded", "wanted", "taught"))):
         if not all(script.met[case] for case in wanted):
             raise RuntimeError(f"the script {name} of the word memory leaves a case unmet: {script.met}")
     scripts = [{"name": name, "rules": script.rules, "steps": script.steps, "met": script.met}
@@ -695,7 +848,9 @@ class Made:
     its focus, its arousal, its gains and what its records say go through their cases by the
     moment's number; its answers for the body are drawn. The brain is its own map (`space`).
     The recorder tells it where the body stands and the place straight ahead of the head, a kind
-    for its focus to rest on (`look_at`) and the moments its body stays where it is (`still`)."""
+    for its focus to rest on (`look_at`), the moments its body stays where it is (`still`) and
+    answers to give at a moment in place of the drawn ones (`told`). With `held` in its plan it
+    holds a recall memory of that consolidation, which no mind of these lives sets anew."""
 
     CHANCES = ((0.15, 0.15, 0.7), (0.3, 0.4, 0.3), (0.9, 0.1), (0.4, 0.3, 0.3), (0.5, 0.5), (0.93, 0.07))
     LEVELS = (0.0, 0.2, 0.39, 0.41, 0.8)        # the arousal, around the rouse of the life
@@ -723,6 +878,8 @@ class Made:
                          if plan.get("surprise", True) else None)
         self.arousal = types.SimpleNamespace(level=0.0) if plan.get("arousal", True) else None
         self.orienting = types.SimpleNamespace(gains=self.gains)
+        if plan.get("held") is not None:
+            self.recall = types.SimpleNamespace(consolidation=float(plan["held"]))
         self.bound = types.SimpleNamespace(said_from=[None])
         self.echoes = plan["genes"].get("repertoire", True)   # whether its records give back a heard sound
         self.focus = None
@@ -734,6 +891,7 @@ class Made:
         self.pair = False         # whether it holds two things of unlike kinds where it holds the hand
         self.unseen = False       # whether it holds the hand its focus rests on out of view
         self.still = False        # whether the body stays where it is at this moment
+        self.told: dict = {}      # answers it gives at this moment, by the slot's name
         self.ear = None           # the last sound on its ear
         self.n = self.fresh = self.asked = 0
 
@@ -848,6 +1006,8 @@ class Made:
         return 0.5 + 3.0 * (wave - np.floor(wave))
 
     def live(self, observation, reward=None, rest=None) -> np.ndarray:
+        from contract import ANSWER, SLOT
+
         rng = self.rng
         ear = np.asarray(observation["ear"], dtype=float).reshape(-1)
         if ear.any():
@@ -855,6 +1015,8 @@ class Made:
         answers = np.array([rng.choice(len(chances), p=chances) for chances in self.CHANCES])
         if self.still:                # stay, turn nowhere
             answers[0], answers[1] = 1, 1
+        for slot, answer in self.told.items():
+            answers[SLOT[slot]] = ANSWER[slot][answer]
         change = rng.random()
         if self.focus is not None and change < 0.5:     # the focus is dropped, or held one moment more
             kept = self.focus
@@ -890,7 +1052,8 @@ class Hand:
 
     START = 2       # the moment of the first step
     # what the hand does: `ahead` and `turned` with the metres from the body, `turned` with the
-    # radians off the head's direction as well, `creep` with the metres it moves toward the body
+    # radians off the head's direction as well, `creep` with the metres it moves toward the body,
+    # `leave` with the metres it moves straight away from it
     SCRIPT = (
         ("ahead", 1.5), ("ahead", 0.45), ("ahead", 1.5), ("ahead", 0.45), ("none",), ("stroke",), ("treat",),
         ("none",), ("none",), ("ahead", 1.3), ("ahead", 0.6), ("ahead", 0.25), ("ahead", 0.6), ("ahead", 0.17),
@@ -898,7 +1061,7 @@ class Hand:
         ("turned", 0.5, 0.6), ("ahead", 1.6), ("ahead", 0.85), ("none",), ("none",), ("ahead", 1.0),
         ("ahead", 0.6), ("none",), ("point",), ("point",), ("point",), ("point",), ("point",), ("none",),
         ("stroke",), ("treat",), ("none",), ("ahead", 0.6), ("keep",), ("keep",), ("keep",), ("creep", 0.04),
-        ("creep", 0.02), ("ahead", 0.8), ("ahead", 1.25), ("keep",), ("none",), ("show",), ("show", "held"),
+        ("creep", 0.02), ("leave", 0.26), ("ahead", 1.25), ("keep",), ("none",), ("show",), ("show", "held"),
         ("show", "two"), ("show", "two"), ("none",))
     PASSED = {27: 3}        # the moments the room is said to have run before the moment after a step
     # the steps the body stays where it is at, so that the script's distances hold. After the
@@ -910,7 +1073,9 @@ class Hand:
     # more at the last moment it counts (the contract's `name_before`)
     SAID_AFTER = (0, 5)
 
-    def __init__(self) -> None:
+    def __init__(self, more=()) -> None:
+        """`more` are steps after the script's."""
+        self.script = self.SCRIPT + tuple(tuple(step) for step in more)
         self.at: np.ndarray | None = None
         self.showed: int | None = None      # the kind the hand showed last
         self.said: set = set()              # the words said of it, by the moments since
@@ -946,15 +1111,16 @@ class Hand:
         from keeper import TOYS
 
         number = t - self.START
-        do = self.SCRIPT[number] if 0 <= number < len(self.SCRIPT) else ("none",)
+        do = self.script[number] if 0 <= number < len(self.script) else ("none",)
         body, way = np.asarray(room.at, dtype=float), float(room.heading + room.head)
         brain.look_at, brain.pair, brain.unseen = None, False, False
         if do[0] in ("ahead", "turned"):
             angle = way + (do[2] if do[0] == "turned" else 0.0)
             self.at = body + do[1] * np.array([np.cos(angle), np.sin(angle)])
-        elif do[0] == "creep" and self.at is not None:
+        elif do[0] in ("creep", "leave") and self.at is not None:
             to = body - self.at
-            self.at = self.at + do[1] * to / max(float(np.linalg.norm(to)), 1e-9)
+            metres = do[1] if do[0] == "creep" else -do[1]
+            self.at = self.at + metres * to / max(float(np.linalg.norm(to)), 1e-9)
         elif do[0] in ("point", "show"):
             toys = [thing for thing in room.things.values() if thing.kind in TOYS and not thing.held]
             toys = [thing for thing in toys if room.visible(thing.at[None])[0]]
@@ -992,12 +1158,14 @@ def life(out: pathlib.Path, name: str, a) -> dict:
     """One life of the reference mind, written as `name`.life. The loop is the one of
     `nursery/life.py`."""
     from compose import compose
-    from contract import EAR, KIND, MOMENT, READINGS, SENSES, SLOTS, TUNED, adapted, look_rows, made_up
-    from flat import Flat
-    from keeper import Keeper
+    from contract import (ANSWER, EAR, KIND, MOMENT, READINGS, SENSES, SLOT, SLOTS, TUNED, adapted, look_rows,
+                          made_up)
+    from contract import born as traits_of
+    from flat import CARRY, Flat
+    from keeper import TOYS, Keeper
     from mind import FRIGHT, PLAYERS_PAY, RULES, TRUST, Mind
     from mother import Mother
-    from recall import NAMELESS
+    from recall import NAMELESS, RESTING, STARTS
 
     plan = LIVES[name]
     led, coding_, genes = plan["mode"] == "led", plan["coding"], plan["genes"]
@@ -1010,13 +1178,20 @@ def life(out: pathlib.Path, name: str, a) -> dict:
     widths = TUNED if coding_ == "tuned" else SENSES
     turns = plan.get("passed", [1])
     lifts, hits, says = set(plan.get("lifts", ())), plan.get("hits", {}), plan.get("says", {})
-    treats = set(plan.get("treats", ()))
-    script = Hand() if plan.get("hand") else None
+    treats, scolds, gives = set(plan.get("treats", ())), set(plan.get("scolds", ())), set(plan.get("gives", ()))
+    acted = plan.get("acts", {})
+    stay, let_go = ANSWER["drive"]["stay"], ANSWER["mouth"]["let go"]
+    script = Hand(plan.get("hand_more", ())) if plan.get("hand") else None
 
     brain = Made(seed, coding_, plan) if made else compose(seed, "small", coding_)
     if plan["temperature"] is not None:
         brain.retune(temperature=plan["temperature"])
     taken_senses = [sense for sense in widths if sense in brain.senses]
+
+    def consolidation():
+        """The consolidation of the brain's recall memory, None for a brain with none."""
+        kept_ = getattr(getattr(brain, "recall", None), "consolidation", None)
+        return None if kept_ is None else float(kept_)
 
     def furnished(number: int, needs):
         room = Flat(seed + 1000 * number, day=30.0)
@@ -1027,9 +1202,24 @@ def life(out: pathlib.Path, name: str, a) -> dict:
         return room
 
     room = furnished(0, plan["needs"])
-    mind = Mind(brain, room, seed=seed, **genes)
+    consolidated = [consolidation()]
+    mind = Mind(brain, room, seed=seed, traits=traits_of(seed) if plan.get("traits") else None, **genes)
+    consolidated.append(consolidation())
+    if consolidated[1] != (consolidated[0] if None in (consolidated[0], mind.gene["consolidation"])
+                           else float(mind.gene["consolidation"])):
+        raise RuntimeError("the recorder reads the rule of the consolidation otherwise than the mind")
+    trait = {key: ([float(v) for v in value] if key == "taste" else float(value)) for key, value in mind.trait.items()}
+    own_take = float(mind.repertoire.take)      # the contract's chance times the trait `keen`
+    if own_take != float(RULES["repertoire"]["take"]) * trait["keen"] or mind.trust != min(
+            1.0, TRUST["start"] * trait["bold"]):
+        raise RuntimeError("the recorder reads the traits `keen` and `bold` otherwise than the mind")
     if plan["take"] is not None:
         mind.repertoire.take = plan["take"]
+    if plan.get("take_times") is not None:
+        mind.repertoire.take *= float(plan["take_times"])
+    # a fast hand's bound and the moments of a start, for this Mochi
+    fast_from = FRIGHT["speed"] / trait["jumpy"]
+    start_for = int(round(mind.gene["startle"] * trait["jumpy"]))
     if plan.get("traces") is not None:
         mind.repertoire.traces = int(plan["traces"])
     pending = bool(mind.pending)
@@ -1062,6 +1252,20 @@ def life(out: pathlib.Path, name: str, a) -> dict:
              # of a fast hand's fright; a lift at a trust that takes no fright of it; a lift at
              # the trust the contract names
              "lifts": 0, "lift_fright": 0, "lift_early": 0, "lift_both": 0, "lift_calm": 0, "lift_tie": 0,
+             # a sharp sound: those told; frights of one alone; those of one told ahead of a
+             # change of room, which come at the first moment of the other room; those with no
+             # hand in view; those at the first moment a fright may come again; sharp sounds
+             # sooner after a fright than that, which frighten no one, and those among them at
+             # the last such moment; a sharp sound at the moment of a fast hand's fright, and one
+             # at the moment of a lift's
+             "scolds": 0, "scold_fright": 0, "scold_moved": 0, "scold_alone": 0, "scold_tie": 0,
+             "scold_early": 0, "scold_last": 0, "scold_both": 0, "scold_lift": 0,
+             # the body's start: moments a fright stopped the body; those at which the stop
+             # changed the drive, the hop and the mouth; frights that came while it was stopped;
+             # stopped moments at which it held a thing its answer kept, and the moments after
+             # them at which the room told that it fell; stopped moments asleep
+             "starts": 0, "start_drive": 0, "start_hop": 0, "start_mouth": 0, "start_again": 0,
+             "start_held": 0, "start_dropped": 0, "start_asleep": 0,
              # the pay the brain learns from: moments the player's parts are another number
              # than the total, so that the gene `taught_by` decides it; with that gene at
              # "player", moments more than one of those parts paid and moments their sum is
@@ -1076,8 +1280,25 @@ def life(out: pathlib.Path, name: str, a) -> dict:
              # once, a few moments after, at the last moment it counts, a moment too late and
              # after a change of room, each with the hearings among them that named the thing;
              # and hearings with another word on the ear
-             "laid": 0, "bound": 0, "faded": 0, "named": 0, "wanted": 0, "wanted_hand": 0, "reached": 0,
-             "shown": 0, "gone": 0, "gone_shift": 0, "gone_close": 0, "treat_met": {},
+             "laid": 0, "bound": 0, "stopped": 0, "faded": 0, "named": 0, "wanted": 0, "wanted_hand": 0,
+             "reached": 0, "shown": 0, "gone": 0, "gone_shift": 0, "gone_close": 0, "treat_met": {},
+             # a fright and the word on the ear: what each fright met with the gene `recall`
+             # on. Stops bound with no moment since the word (a shouted word); over a tape
+             # that showed a trick; over a stop; at a hand's fright; at a sharp sound's alone.
+             # Hearings of a word that holds a stop, and moments the sense showed a body at
+             # rest in every slot for such a word. Frights whose word's window the treat of
+             # the same moment paid
+             "fright_met": {}, "stop_shout": 0, "stop_trick": 0, "stop_again": 0, "stop_hand": 0,
+             "stop_sound": 0, "stop_heard": 0, "stop_shown": 0, "fright_paid": 0,
+             # what it was born with. Moments a hand in range, at a time a fright may come,
+             # neared at a speed between the bound for this Mochi and the bound for the Mochi
+             # the nursery schools; frights whose start lasts another number of moments than
+             # the gene names; moments a stroke, a treat or a calm hand moved the trust, and
+             # moments a fright or a hit with the hand close did; moments the pay of
+             # curiosity is another number than with every taste at 1; hearings at which the
+             # chance drew between the chance of this Mochi and the chance at a `keen` of 1
+             "jumpy_decided": 0, "start_other": 0, "trust_gains": 0, "trust_losses": 0, "tasted": 0,
+             "keen_decided": 0,
              "pointed": 0, "said_of": {}, "named_of": {}, "over_a_word": 0,
              # moments the eyes rested on the hand itself: all; those at which the hand showed
              # a thing; those with the hand held out of view and a thing within its range; those
@@ -1167,7 +1388,14 @@ def life(out: pathlib.Path, name: str, a) -> dict:
                 cols.put("rc_paid", "i32", m.paid[k])
                 cols.put("rc_name", "f64", weighted(m.name[k]))
 
-    hear, inside = mind.hear, {"hear": False}
+    hear, inside = mind.hear, {"hear": False, "treated": False, "stopped": False}
+
+    def stop_of(k) -> bool:
+        """Whether the tape of a trace holds a stop: a body at rest in every stretch it holds."""
+        held_ = mind.recall.tape[k]
+        held_ = held_[held_.any(axis=1)]
+        return bool(len(held_)) and all(int(row[start:start + width].argmax()) == RESTING[s]
+                                        for row in held_ for s, (start, width) in enumerate(zip(STARTS, SLOTS)))
 
     def hearing(code):
         code = np.asarray(code, dtype=float).reshape(-1)
@@ -1180,6 +1408,19 @@ def life(out: pathlib.Path, name: str, a) -> dict:
         cols.put("hear_code", "f32", code)
         cols.put("hear_taken", "u8", int(taken))
         draws = words.taken()
+        if draws and mind.gene["repertoire"]:      # the chance of this Mochi, and the chance at a `keen` of 1
+            r = mind.repertoire
+            through = draws[0] < min(1.0, r.take * r.depth[r.last] ** 2)
+            plainly = draws[0] < min(1.0, r.take / trait["keen"] * r.depth[r.last] ** 2)
+            if taken and not through:
+                raise RuntimeError("the recorder reads the chance of a word otherwise than the repertoire")
+            if through and not plainly:     # the chance of this Mochi let the sound through
+                tally["keen_decided"] += int(taken)
+            elif plainly and not through:   # the other chance would have: whether a word had been made of it
+                others = np.flatnonzero(r.word)
+                tally["keen_decided"] += int(len(others) < r.most or r.depth[others].min() < r.depth[r.last])
+        open_ = mind.recall.window
+        tally["stop_heard"] += int(open_ is not None and open_["shown"] and stop_of(open_["k"]))
         cols.put("hear_draws_n", "u8", len(draws))
         cols.put("hear_draws", "f64", draws)
         cols.put("hear_sum", "f64", weighted(mind.heard[0]))
@@ -1237,7 +1478,7 @@ def life(out: pathlib.Path, name: str, a) -> dict:
     mind.repertoire.hear, mind.recall.teach, mind.recall.call = lain, tape_laid, called
 
     # what the tally counts of the memory
-    gone, treat = mind.recall.gone, mind.recall.treat
+    gone, treat, stop = mind.recall.gone, mind.recall.treat, mind.recall.fright
 
     def went(k) -> None:
         w = mind.recall.window
@@ -1267,9 +1508,34 @@ def life(out: pathlib.Path, name: str, a) -> dict:
                    + ("marked acts" if acts else "the way it moved" if w["shown"]
                       else "the way it moved, from ahead of the word"))
         tally["treat_met"][met] = tally["treat_met"].get(met, 0) + 1
+        inside["treated"] = met.startswith("bound")
         treat()
 
-    mind.recall.gone, mind.recall.treat = went, treated
+    def frightened() -> None:
+        m = mind.recall
+        w = m.window
+        if w is None:
+            met = "no word on the ear"
+        elif w["paid"]:
+            met = "a window paid before"
+            tally["fright_paid"] += int(inside["treated"])
+        elif len(w["answers"]) > m.rule["pay_window"]:
+            met = "a late fright"
+        elif m.named(w["k"]) is not None:
+            met = "a word that names a kind"
+        else:
+            k = w["k"]
+            over = ("no tape" if not m.tape[k].any() else "a tape that shows nothing" if not m.bound(k)
+                    else "a stop" if stop_of(k) else "a trick")
+            met = "stopped: " + ("a shouted word" if not w["answers"] else "a word on the ear") + ", over " + over
+            tally["stop_shout"] += int(not w["answers"])
+            tally["stop_trick"] += int(over == "a trick")
+            tally["stop_again"] += int(over == "a stop")
+            inside["stopped"] = True
+        tally["fright_met"][met] = tally["fright_met"].get(met, 0) + 1
+        stop()
+
+    mind.recall.gone, mind.recall.treat, mind.recall.fright = went, treated, frightened
 
     heat, retune, live, say = mind._heat, brain.retune, brain.live, brain.say
 
@@ -1304,6 +1570,12 @@ def life(out: pathlib.Path, name: str, a) -> dict:
         tally["moves"] += 1
         tally["hands"].append(float(room.handed))
 
+    def sharp() -> None:
+        """A sharp sound reaches the mind."""
+        mind.scold()
+        cols.put("tag", "u8", T_SCOLD)
+        tally["scolds"] += 1
+
     def focus_of(focus):
         return None if focus is None else (np.asarray(focus.place[:2], dtype=float), int(focus.held),
                                            float(focus.salience))
@@ -1314,7 +1586,10 @@ def life(out: pathlib.Path, name: str, a) -> dict:
     sensed = roomed(room.moment())
     started = time.perf_counter()
     moved = False       # whether the room changed at this moment
+    holding = False     # whether a fright stopped the body at the last moment with a thing in its mouth
     for t in range(moments):
+        if t in scolds:     # a sharp sound, ahead of the change of room where the moment holds one
+            sharp()
         if t in moves:      # another room; the needs go along
             moved = True
             room = furnished(tally["moves"], sensed.raw_needs)
@@ -1335,6 +1610,7 @@ def life(out: pathlib.Path, name: str, a) -> dict:
             turned = heading_ + room.handed * sensed.head
             brain.ahead = brain.at + 0.4 * np.array([np.cos(turned), np.sin(turned)])
             brain.still = script is not None and script.still(t)
+            brain.told = acted.get(str(t), {})
         if t in lifts:      # the hand takes the body off the floor
             sensed.events = [*sensed.events, {"e": "lifted", "id": 0, "v": 0.4}]
         if str(t) in hits:  # the body runs into a thing
@@ -1343,9 +1619,12 @@ def life(out: pathlib.Path, name: str, a) -> dict:
         names = {event["e"] for event in sensed.events}
         if {"took", "dropped"} <= names:
             raise RuntimeError("the room tells of a take and a let go in one moment")
+        tally["start_dropped"] += int(holding and "dropped" in names)
         was = None if mind.hand_at is None else np.array(mind.hand_at, dtype=float)
         trusted = float(mind.trust)
         since = mind.since_fright + 1
+        scolded, halt = bool(mind.scolded), int(mind.startled)   # a sharp sound waits; moments left of a stop
+        inside["treated"] = inside["stopped"] = False
         mind.sense(sensed)
         observation, pay, total, rest, thing, at, heading, taught = mind.now
         things, (attended, focused) = mind.things, mind.attended
@@ -1420,6 +1699,11 @@ def life(out: pathlib.Path, name: str, a) -> dict:
             cols.put("sur_n", "u16", len(cells))
             cols.put("sur_cell", "u16", cells)
             cols.put("sur_value", "f64", last[cells])
+        # the pay of curiosity with every taste at 1
+        tasting, mind.taste = mind.taste, np.ones(len(mind.taste))
+        plain_ = 4.0 * min(float(sensed.raw_needs[2]), mind.gene["curiosity_relief"] * mind._curiosity(things))
+        mind.taste = tasting
+        tally["tasted"] += int(plain_ != pay["curiosity"])
         if focus is not None:
             flags |= 1 << F_FOCUS
             cols.put("focus_place", "f64", focus[0])
@@ -1515,7 +1799,7 @@ def life(out: pathlib.Path, name: str, a) -> dict:
             flags |= 1 << F_HAND
             cols.put("hand_at", "f32", mind.hand_at)
         shown_hand = next((s for s in sensed.seen if s["kind"] == KIND["hand"]), None)
-        close = rushed = False
+        close = rushed = calm_hand = False
         lifted = "lifted" in names
         taken_up = lifted and trusted < FRIGHT["lift_trust"]
         if (shown_hand is None) != (mind.hand_at is None):
@@ -1530,14 +1814,16 @@ def life(out: pathlib.Path, name: str, a) -> dict:
                 step, to = place - was, at - was
                 speed = float(np.linalg.norm(step)) / (MOMENT * ran)
                 nearing = float(step @ to) / max(float(np.linalg.norm(to)), 1e-9) / (MOMENT * ran)
-                fast, by, due = nearing > FRIGHT["speed"], far < FRIGHT["range"], since >= FRIGHT["every"]
+                fast, by, due = nearing > fast_from, far < FRIGHT["range"], since >= FRIGHT["every"]
                 rushed = bool(fast and by and due)
+                tally["jumpy_decided"] += int(by and due and fast != (nearing > FRIGHT["speed"]))
                 tally["fright_early"] += int(fast and by and not due)
                 tally["fright_far"] += int(fast and due and not by)
-                tally["beside"] += int(not fast and speed > FRIGHT["speed"] and by and due)
-                tally["slowed"] += int(not fast and by and due and nearing * ran > FRIGHT["speed"])
+                tally["beside"] += int(not fast and speed > fast_from and by and due)
+                tally["slowed"] += int(not fast and by and due and nearing * ran > fast_from)
                 tally["fright_tie"] += int(rushed and since == FRIGHT["every"])
                 slow, by, calm = speed < TRUST["slow"], far < TRUST["company_range"], since >= TRUST["calm_after"]
+                calm_hand = bool(slow and by and calm)
                 tally["company"] += int(slow and by and calm)
                 tally["company_early"] += int(slow and by and not calm)
                 tally["company_far"] += int(slow and calm and not by)
@@ -1545,8 +1831,31 @@ def life(out: pathlib.Path, name: str, a) -> dict:
                 tally["company_tie"] += int(slow and by and since == TRUST["calm_after"])
                 tally["company_leaving"] += int(by and calm and not slow and nearing < TRUST["slow"])
                 tally["passed_over"] += int(ran > 1)
-        if (rushed or taken_up) != fright:
+        shout = scolded and since >= FRIGHT["every"]     # a sharp sound frightens as often as a fast hand
+        only = not rushed and not taken_up               # no hand frightens at this moment
+        if (rushed or taken_up or shout) != fright or mind.scolded:
             raise RuntimeError("the recorder reads the fright's rule otherwise than the mind")
+        if mind.startled != (start_for if fright else halt):
+            raise RuntimeError("the recorder reads the start of a fright otherwise than the mind")
+        tally["start_other"] += int(fright and start_for != mind.gene["startle"])
+        if mind.gene["heart"]:
+            tally["trust_gains"] += int(bool({"stroke", "treat"} & names) or calm_hand)
+            tally["trust_losses"] += int(fright or ("hit" in names and close))
+        if inside["stopped"]:       # a stop was bound to the word on the ear
+            tally["stop_hand"] += int(rushed or taken_up)
+            tally["stop_sound"] += int(shout and only)
+        open_ = mind.recall.window
+        tally["stop_shown"] += int(open_ is not None and len(mind.recall.shown()["acts"]) == len(SLOTS)
+                                   and stop_of(open_["k"]))
+        tally["scold_fright"] += int(shout and only)
+        tally["scold_moved"] += int(shout and only and moved)
+        tally["scold_alone"] += int(shout and only and shown_hand is None)
+        tally["scold_tie"] += int(shout and only and since == FRIGHT["every"])
+        tally["scold_early"] += int(scolded and not shout and only)
+        tally["scold_last"] += int(scolded and only and since == FRIGHT["every"] - 1)
+        tally["scold_both"] += int(scolded and rushed)
+        tally["scold_lift"] += int(scolded and taken_up)
+        tally["start_again"] += int(fright and halt > 0)
         tally["lifts"] += int(lifted)
         tally["lift_fright"] += int(taken_up and not rushed)
         tally["lift_early"] += int(taken_up and not rushed and since < FRIGHT["every"])
@@ -1603,7 +1912,25 @@ def life(out: pathlib.Path, name: str, a) -> dict:
 
         shown = mother.shown(mind, sensed)
         word_on = mind.heard is not None and mind.heard[1] < mind.gene["ear_hold"] + mind.gene["ear_echo"] // 2
+        stopped = int(mind.startled)
         answers = mind.decide("led" if led else "alone", shown)
+        # the answers before the body's start: the mother's where she leads, with the brain's
+        # own where she leaves a slot to it, and the brain's own where it acts alone
+        labels = np.asarray(shown, dtype=int).reshape(len(SLOTS))
+        before = np.where(labels >= 0, labels, mind.own) if led else np.asarray(mind.own, dtype=int)
+        halted = np.array(before)
+        if stopped > 0:     # a fright stops the body: it stays, does not hop and lets go
+            halted[SLOT["drive"]], halted[SLOT["hop"]], halted[SLOT["mouth"]] = stay, 0, let_go
+        if not np.array_equal(halted, answers) or mind.startled != max(stopped - 1, 0):
+            raise RuntimeError("the recorder reads the body's start otherwise than the mind")
+        cols.put("own", "u8", before)
+        cols.put("startled", "u8", mind.startled)
+        tally["starts"] += int(stopped > 0)
+        for slot in ("drive", "hop", "mouth"):
+            tally["start_" + slot] += int(before[SLOT[slot]] != answers[SLOT[slot]])
+        holding = stopped > 0 and room.carried is not None and int(before[SLOT["mouth"]]) != let_go
+        tally["start_held"] += int(holding)
+        tally["start_asleep"] += int(stopped > 0 and mind.asleep_for > 0)
         if not led:
             flags |= 1 << F_LIVED
             if calls["reward"] is not None:
@@ -1694,23 +2021,35 @@ def life(out: pathlib.Path, name: str, a) -> dict:
             passed = script.step(t, room, brain)
         if t + 1 in treats:         # the player's button
             room.message("treat")
+        if t in gives:              # a toy light enough to carry, at the body's mouth
+            toy = min((thing for thing in room.things.values() if thing.kind in TOYS and not thing.held
+                       and thing.mass is not None and thing.mass <= CARRY), key=lambda thing: thing.id)
+            room.message("move", id=toy.id, pos=room.mouth_at(toy.radius))
         sensed = roomed(room.moment(), passed)
         tally["moments"] += 1
         if (t + 1) % 50 == 0:
             print(f"  {name}: {t + 1} moments, {1e3 * (time.perf_counter() - started) / (t + 1):.0f} ms each",
                   flush=True)
     cols.put("tag", "u8", 0)
+    unmet = [case for case in plan.get("meets", ()) if not tally[case]]
+    if unmet and not a.moments:
+        raise RuntimeError(f"the life {name} leaves cases unmet that it is written for: {unmet}\n{tally}")
 
     centers = np.asarray(home.centers, dtype=float)
     about = {
         "name": name, "seed": seed, "coding": coding_, "mode": plan["mode"], "moments": moments,
         "brain": plan.get("brain", "small"),
-        "genes": genes, "take": plan["take"], "ring_width": int(widths["ring"]),
+        "genes": genes, "traits": trait, "born": bool(plan.get("traits")),
+        "take": plan["take"], "take_times": plan.get("take_times"), "own_take": own_take,
+        "fast_from": fast_from, "start_for": start_for,
+        "consolidation": consolidated, "ring_width": int(widths["ring"]),
         "temperature": float(mind.cool), "pending": pending, "records": brain.bound is not None,
         "arousal": brain.arousal is not None, "surprise": getattr(home, "surprise", None) is not None,
         "handed": tally["hands"][0], "order": list(widths), "widths": {k: int(v) for k, v in widths.items()},
         "senses": taken_senses, "rows_every": rows_every, "made": [sense for sense in MADE if sense in taken_senses],
-        "moves": sorted(moves), "lifts": sorted(lifts), "hits": hits, "treats": sorted(treats), "says": says, "needs": plan["needs"], "tired": plan["tired"], "keeper": plan["keeper"],
+        "moves": sorted(moves), "lifts": sorted(lifts), "hits": hits, "treats": sorted(treats), "says": says,
+        "scolds": sorted(scolds), "acts": acted, "gives": sorted(gives),
+        "needs": plan["needs"], "tired": plan["tired"], "keeper": plan["keeper"],
         "trust": plan.get("trust"), "mood": plan.get("mood"), "traces": plan.get("traces"), "passed": turns,
         "hand": bool(plan.get("hand")), "kept": dict(keeper.count),
         "centers": {"count": len(centers), "first": centers[0].tolist(), "last": centers[-1].tolist(),
@@ -1721,7 +2060,8 @@ def life(out: pathlib.Path, name: str, a) -> dict:
     (out / f"{name}.life").write_bytes(data)
     seconds = time.perf_counter() - started
     return {"file": f"{name}.life", "bytes": len(data), "seconds": round(seconds, 1), **{
-        k: about[k] for k in ("seed", "coding", "mode", "moments", "genes", "take", "rows_every", "kept", "tally")}}
+        k: about[k] for k in ("seed", "coding", "mode", "moments", "genes", "born", "take", "rows_every", "kept",
+                              "tally")}}
 
 
 def main() -> None:

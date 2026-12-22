@@ -1,8 +1,9 @@
 //! The contract file `spec/interface.json`, read once at first use.
 //!
 //! Every number the contract names comes from the file: the widths and the order of the
-//! senses, the kinds, the readings of a look, the action slots, and the rules of the ear, the
-//! voice, the repertoire, curiosity, sleep, the heart and the memory of heard words. The sizes
+//! senses, the kinds, the readings of a look, the action slots, the rules of the ear, the
+//! voice, the repertoire, curiosity, sleep, the heart and the memory of heard words, and the
+//! table of the born traits. The sizes
 //! that shape arrays of this crate are constants here, and `spec()` checks them against the
 //! file: a changed size in the file stops the mind at start.
 
@@ -28,6 +29,10 @@ pub const READINGS: usize = 8;
 pub const SLOTS: usize = 6;
 /// The needs as plain values: hunger, tiredness, boredom, loneliness, pain.
 pub const RAW_NEEDS: usize = 5;
+/// The born traits of one number, in the order of the contract's table (`mind.traits`). The
+/// taste, one number a kind of toy, follows them. A draw takes one number a trait in this
+/// order, so the order is part of the contract.
+pub const TRAITS: [&str; 6] = ["bold", "warm", "touchy", "jumpy", "sunny", "keen"];
 /// The place of boredom among the plain needs.
 pub const BOREDOM: usize = 2;
 
@@ -96,6 +101,8 @@ pub struct FrightRules {
     pub pay: f64,
     /// The hand taking the body off the floor is a fright at a trust under this.
     pub lift_trust: f64,
+    /// Moments a fright stops the body for.
+    pub startle: i64,
 }
 
 /// The rules of the mood (`mind.heart.mood`).
@@ -155,6 +162,28 @@ pub struct RecallRules {
     pub familiar: f64,
 }
 
+/// The bounds a born trait is drawn between.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounds {
+    pub low: f64,
+    pub high: f64,
+}
+
+/// The table of the born traits (`mind.traits`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraitRules {
+    /// The bounds of each trait of one number, in the order of `TRAITS`.
+    pub bounds: [Bounds; TRAITS.len()],
+    /// The bounds of a taste.
+    pub taste: Bounds,
+    /// The kinds a taste is drawn for, in the order of the table's `kinds`: their places among
+    /// the contract's kinds, and their names.
+    pub tasted: Vec<usize>,
+    pub tasted_names: Vec<String>,
+    /// The stream of a seed the traits are drawn on.
+    pub stream: u64,
+}
+
 /// The numbers of the contract the mind uses.
 #[derive(Debug, Clone)]
 pub struct Spec {
@@ -195,6 +224,13 @@ pub struct Spec {
     /// The slot of the voice and its answer `speak`.
     pub voice_slot: usize,
     pub speak: i64,
+    /// The slots a fright stops: the drive with its answer `stay`, the hop, and the mouth with
+    /// its answer `let go`.
+    pub drive_slot: usize,
+    pub stay: i64,
+    pub hop_slot: usize,
+    pub mouth_slot: usize,
+    pub let_go: i64,
     pub ear: EarRules,
     /// Moments an utterance of its own lasts, and moments of silence after it.
     pub voice_hold: i64,
@@ -207,12 +243,16 @@ pub struct Spec {
     pub curiosity_gain: f64,
     pub curiosity_cap: f64,
     pub curiosity_relief: f64,
-    /// Moments between two rests while asleep.
+    /// Moments between two rests while asleep; 0 for no rest.
     pub rest_every: i64,
+    /// The brain's recall consolidation in a life: what its recall memory teaches its cortex
+    /// of paid acts, at paid moments and in a rest.
+    pub consolidation: f64,
     pub fright: FrightRules,
     pub mood: MoodRules,
     pub trust: TrustRules,
     pub recall: RecallRules,
+    pub traits: TraitRules,
 }
 
 fn at<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
@@ -307,6 +347,20 @@ fn parse() -> Spec {
         .iter()
         .position(|name| name == "speak")
         .expect("interface.json: the voice answers speak") as i64;
+    let slot_of = |name: &str| {
+        slot_names
+            .iter()
+            .position(|slot| slot == name)
+            .unwrap_or_else(|| panic!("interface.json: no slot named {name}"))
+    };
+    let answer_of = |slot: usize, name: &str| {
+        answers[slot]
+            .iter()
+            .position(|answer| answer == name)
+            .unwrap_or_else(|| panic!("interface.json: the slot {} has no answer {name}", slot_names[slot])) as i64
+    };
+    let (drive_slot, hop_slot, mouth_slot) = (slot_of("drive"), slot_of("hop"), slot_of("mouth"));
+    let (stay, let_go) = (answer_of(drive_slot, "stay"), answer_of(mouth_slot, "let go"));
     let tilt = nums(&v, &["mind", "ear", "tilt"]);
     let ear_width = tuned.width("ear").expect("interface.json: a sense named ear");
     let bands = tilt.len();
@@ -326,6 +380,26 @@ fn parse() -> Spec {
     assert_eq!(tuned.width("eyes"), Some(READINGS * look_cells), "width of the eyes");
     let weights = nums(&v, &["mind", "heart", "mood", "weights"]);
     assert_eq!(weights.len(), RAW_NEEDS, "the mood weighs each need");
+    let table_of_traits = at(&v, &["mind", "traits"]).as_object().expect("interface.json: mind.traits");
+    for name in table_of_traits.keys() {
+        assert!(
+            TRAITS.contains(&name.as_str()) || ["taste", "draw", "about"].contains(&name.as_str()),
+            "interface.json: the mind holds no rule for the trait {name}"
+        );
+    }
+    let bounds = |name: &str| Bounds { low: num(&v, &["mind", "traits", name, "low"]), high: num(&v, &["mind", "traits", name, "high"]) };
+    let tasted_names = names(&v, &["mind", "traits", "taste", "kinds"]);
+    let tasted: Vec<usize> = tasted_names
+        .iter()
+        .map(|name| kinds.iter().position(|kind| kind == name).unwrap_or_else(|| panic!("interface.json: no kind named {name}")))
+        .collect();
+    let traits = TraitRules {
+        bounds: TRAITS.map(bounds),
+        taste: bounds("taste"),
+        tasted,
+        tasted_names,
+        stream: whole(&v, &["mind", "traits", "draw", "stream"]) as u64,
+    };
     let heart = |part: &str, name: &str| num(&v, &["mind", "heart", part, name]);
     let recall = |name: &str| num(&v, &["mind", "recall", name]);
     let recall_whole = |name: &str| whole(&v, &["mind", "recall", name]);
@@ -351,6 +425,11 @@ fn parse() -> Spec {
         answers,
         voice_slot,
         speak,
+        drive_slot,
+        stay,
+        hop_slot,
+        mouth_slot,
+        let_go,
         ear: EarRules {
             frames: ear_width / bands,
             bands,
@@ -376,12 +455,14 @@ fn parse() -> Spec {
         curiosity_cap: num(&v, &["mind", "curiosity", "cap"]),
         curiosity_relief: num(&v, &["mind", "curiosity", "relief"]),
         rest_every: whole(&v, &["mind", "sleep", "rest_every"]) as i64,
+        consolidation: num(&v, &["mind", "sleep", "consolidation"]),
         fright: FrightRules {
             speed: heart("fright", "speed"),
             range: heart("fright", "range"),
             every: whole(&v, &["mind", "heart", "fright", "every"]) as i64,
             pay: heart("fright", "pay"),
             lift_trust: heart("fright", "lift_trust"),
+            startle: whole(&v, &["mind", "heart", "fright", "startle"]) as i64,
         },
         mood: MoodRules {
             start: heart("mood", "start"),
@@ -420,6 +501,7 @@ fn parse() -> Spec {
             arrive: recall("arrive"),
             familiar: recall("familiar"),
         },
+        traits,
     }
 }
 

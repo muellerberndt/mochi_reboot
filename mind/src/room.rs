@@ -288,10 +288,10 @@ fn place_json(place: [f64; 2]) -> Value {
 /// holds the pose the mind read (`at`, `heading`), the kind of the thing the eyes rest on
 /// (`attended`), `mode`, and what the mind tells of its heart and of its memory of heard words:
 /// `mood`, `trust`, `fright` and `recall` with `acts` (the answer the tape shows, by the slot's
-/// number), `wanted` (a kind), `word` (whether a word is on) and `event` (`bound`, `faded` or
-/// `named` at the moment the memory did so), and `shown`, the kind the hand shows at this
-/// moment.
-pub fn view_json<B: BrainPort, C: Chance>(mind: &Mind<B, C>, lit: &[bool], surprise: [f64; 2]) -> String {
+/// number), `wanted` (a kind), `word` (whether a word is on) and `event` (`bound`, `stopped`,
+/// `faded` or `named` at the moment the memory did so), and `shown`, the kind the hand shows
+/// at this moment. With `born` it tells what this Mochi was born with (`Traits::told`).
+pub fn view_json<B: BrainPort, C: Chance>(mind: &Mind<B, C>, lit: &[bool], surprise: [f64; 2], born: bool) -> String {
     let view = &mind.view;
     let (thing, focused) = mind.attended;
     let focus = match &view.focus {
@@ -355,6 +355,9 @@ pub fn view_json<B: BrainPort, C: Chance>(mind: &Mind<B, C>, lit: &[bool], surpr
     });
     if let Some(fright) = view.pay.fright {
         out["pay"]["fright"] = json!(fright);
+    }
+    if born {
+        out["born"] = mind.traits.told();
     }
     if let (Some(what), Some(code)) = (view.said, &mind.saying) {
         // the sound in the brain's form, turned into the form the voice takes

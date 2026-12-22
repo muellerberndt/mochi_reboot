@@ -5,7 +5,7 @@
 // (which way a thing faces, what a scale means, where a hand's place sits), the reading is in the
 // block "Frames and places" below.
 
-export const CONTRACT_VERSION = 1;
+export const CONTRACT_VERSION = 3;
 
 export const ROOM = { w: 4.0, d: 3.2, wall: 1.2 };          // floor x in [0, w], z in [0, d]; walls 1.2 m
 export const BODY = { radius: 0.12, hop: 0.28, reach: 0.22, eye: 0.14, headTurn: (75 * Math.PI) / 180 };
@@ -35,6 +35,7 @@ export const PAY_NAMES = { meal: 'Meal', treat: 'Treat', stroke: 'Stroke', sleep
 export const EVENTS = ['ate', 'took', 'dropped', 'hopped', 'landed', 'hit', 'rang', 'pressed', 'treat', 'stroke',
   'slept', 'woke', 'said', 'heard', 'sound', 'switched', 'ran', 'lifted'];
 export const EAR_CODE = 208;                                 // 16 frames of 13 values
+export const LOUD = 2.0;                                     // a sharp sound: this many times the usual level of the voices heard (mind.heart.fright.loud)
 
 // ---------------------------------------------------------------------------------------------------
 // Frames and places, as the room module has them.

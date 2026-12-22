@@ -406,6 +406,7 @@ pub fn did_number(event: Option<Did>) -> i64 {
         Some(Did::Bound) => 1,
         Some(Did::Faded) => 2,
         Some(Did::Named) => 3,
+        Some(Did::Stopped) => 4,
     }
 }
 
@@ -487,10 +488,14 @@ pub struct RecordedBrain {
     pub arousal: Option<f64>,
     pub answers: Vec<i64>,
     pub say: Option<(Vec<f64>, Option<Source>)>,
+    /// The consolidation of its recall memory; none for a brain with no recall memory.
+    pub consolidation: Option<f64>,
     // what the mind did
     pub reports: Option<(Vec<Report>, Vec<bool>)>,
     pub resets: usize,
     pub retunes: Vec<f64>,
+    /// Each consolidation the mind set, in order.
+    pub consolidated: Vec<f64>,
     pub lived: Option<(Option<f64>, bool, Observation)>,
     pub say_asked: usize,
     pub gains_asked: RefCell<Vec<Vec<[f64; 2]>>>,
@@ -585,6 +590,19 @@ impl BrainPort for RecordedBrain {
 
     fn retune(&mut self, temperature: f64) -> Answer<()> {
         self.retunes.push(temperature);
+        Ok(())
+    }
+
+    fn consolidation(&self) -> Option<f64> {
+        self.consolidation
+    }
+
+    fn retune_consolidation(&mut self, consolidation: f64) -> Answer<()> {
+        if self.consolidation.is_none() {
+            return Err("the mind set the consolidation of a brain with no recall memory".to_string());
+        }
+        self.consolidated.push(consolidation);
+        self.consolidation = Some(consolidation);
         Ok(())
     }
 
@@ -737,6 +755,8 @@ pub struct EchoBrain {
     pub answers: Vec<i64>,
     pub lit: Vec<bool>,
     pub surprise: Option<f64>,
+    /// The consolidation of its recall memory; none for a brain with no recall memory.
+    pub consolidation: Option<f64>,
 }
 
 impl EchoBrain {
@@ -750,6 +770,7 @@ impl EchoBrain {
             answers: mochi_mind::PlaceholderBrain::at_rest(),
             lit: Vec::new(),
             surprise: None,
+            consolidation: None,
         }
     }
 
@@ -845,6 +866,17 @@ impl BrainPort for EchoBrain {
     fn set_arousal(&mut self, _level: f64) {}
 
     fn retune(&mut self, _temperature: f64) -> Answer<()> {
+        Ok(())
+    }
+
+    fn consolidation(&self) -> Option<f64> {
+        self.consolidation
+    }
+
+    fn retune_consolidation(&mut self, consolidation: f64) -> Answer<()> {
+        if self.consolidation.is_some() {
+            self.consolidation = Some(consolidation);
+        }
         Ok(())
     }
 

@@ -1,19 +1,19 @@
 //! The memory of heard words, checked on scripted moments.
 //!
 //! The first check is `nursery/recall_check.py`, line for line: no brain and no room. The
-//! answers of each moment are written here, a word is laid on the ear and a treat is given, as
-//! a player would. Each line states what the memory must hold after it. The words are takes of
-//! the nursery's word table, heard through the repertoire as in a life.
+//! answers of each moment are written here, a word is laid on the ear, a treat is given and a
+//! fright comes, as with a player. Each line states what the memory must hold after it. The
+//! words are takes of the nursery's word table, heard through the repertoire as in a life.
 //!
 //! `check/record.py` ran the reference's lines and wrote `recall.json.z`: the takes heard, what
-//! each line gave, and what the reference's memory held after every hearing, treat, silence and
-//! reading of a tape. Here every line must hold on its own, give the words the reference gave,
-//! and leave the memory as the reference's was left at each of those steps.
+//! each line gave, and what the reference's memory held after every hearing, treat, fright,
+//! silence and reading of a tape. Here every line must hold on its own, give the words the
+//! reference gave, and leave the memory as the reference's was left at each of those steps.
 //!
 //! The record also holds windows of answers with what `recall.stretches` and `recall.trick`
-//! make of them, and two scripts of hearings, moments, treats, silences and laid words with the
-//! memory after each step: one drawn by chance, one in which a trace goes while its own word is
-//! on the ear and then one below it.
+//! make of them, and three scripts of hearings, moments, treats, frights, silences and laid
+//! words with the memory after each step: one drawn by chance, one in which a trace goes while
+//! its own word is on the ear and then one below it, and one at the bounds of the rules.
 //!
 //!     cargo test --test recall -- --nocapture     # prints the lines and the largest differences
 
@@ -144,14 +144,20 @@ impl Check {
     }
 
     fn hear(&mut self, word: i64) -> usize {
+        self.hear_shown(word, None)
+    }
+
+    /// A word heard while the hand shows a thing of the kind `shown`.
+    fn hear_shown(&mut self, word: i64, shown: Option<usize>) -> usize {
         let event = self.next("hear");
         let step = format!("step {}, the word {word}", self.at - 1);
         assert_eq!(whole(&event["word"]), word, "{step}: the word the reference heard here");
+        assert_eq!(event["shown"].as_u64(), shown.map(|kind| kind as u64), "{step}: the kind the hand showed");
         let take = self.takes[whole(&event["take"]) as usize].clone();
         self.repertoire.chance.feed(&numbers(&event["draws"]));
         self.repertoire.hear(&adapted(&take), &mut self.recall);
         assert!(self.repertoire.chance.spent(), "{step}: the repertoire drew as often as the reference");
-        self.recall.heard(self.repertoire.last, None, &[]);
+        self.recall.heard(self.repertoire.last, shown, &[]);
         let k = self.repertoire.last.expect("a heard word leaves a trace");
         assert_eq!(k as i64, whole(&event["trace"]), "{step}: the trace of the word");
         self.worst.all("depth", &self.repertoire.depth, &numbers(&event["depth"]));
@@ -225,6 +231,13 @@ impl Check {
         self.held(&event, &step);
     }
 
+    fn fright(&mut self) {
+        self.recall.fright();
+        let event = self.next("fright");
+        let step = format!("step {}, a fright", self.at - 1);
+        self.held(&event, &step);
+    }
+
     fn forget(&mut self) {
         self.recall.forget();
         let event = self.next("forget");
@@ -234,7 +247,7 @@ impl Check {
 }
 
 #[test]
-fn the_twelve_lines_of_the_word_memory() {
+fn the_nineteen_lines_of_the_word_memory() {
     of_this_contract("recall");
     let record = json_record("recall.json.z");
     let mut check = Check::new(&record);
@@ -366,6 +379,77 @@ fn the_twelve_lines_of_the_word_memory() {
     let ok = !check.recall.bound(k);
     row("a treat 3.7 s after the word", "nothing", got, ok);
 
+    // a shouted word: the fright comes with the word and binds a stop
+    check.life();
+    check.live(10, walk, &[], false);
+    k = check.hear(5);
+    check.fright();
+    let hold = check.recall.hold[k];
+    let got = format!("{}; hold {hold:.2}", check.tape(k));
+    let ok = check.recall.bound(k) && check.tape(k) == ["rest"; 6].join(", ") && (hold - 0.6).abs() < 1e-9;
+    row("walking, a word shouted", "rest in six stretches; hold 0.60", got, ok);
+    check.live(40, resting, &[], false);
+    check.hear(5);
+    let shown = check.recall.shown().acts;
+    let got: Vec<&str> = shown.iter().enumerate().filter_map(|(s, act)| act.map(|a| NAMES[s][a as usize])).collect();
+    let ok = shown.iter().zip(resting.iter()).all(|(act, rest)| *act == Some(*rest));
+    row("the word again, said calmly: what the sense shows at once", "a body at rest", got.join(", "), ok);
+    check.live(40, resting, &[], false);
+    let faded = check.recall.hold[k];
+    row(
+        "it stayed, and neither a fright nor a treat came",
+        "hold 0.60 times 0.85",
+        format!("hold {faded:.3}"),
+        (faded - 0.6 * 0.85).abs() < 1e-9,
+    );
+    check.hear(5);
+    check.live(8, walk, &[], false);
+    check.fright();
+    let again = check.recall.hold[k];
+    let ok = (again - (0.51 + 0.6 * 0.49)).abs() < 1e-9 && check.recall.paid[k] == 2;
+    row("the word again, and a fright 0.8 s after it", "hold 0.804", format!("hold {again:.3}"), ok);
+
+    // a trick's word shouted: the tape moves toward the stop
+    check.life();
+    check.live(10, resting, &[], false);
+    k = check.hear(6);
+    check.live(3, resting, &[], false);
+    check.hop(resting);
+    check.live(3, resting, &[], false);
+    check.treat();
+    check.live(40, resting, &[], false);
+    check.hear(6);
+    check.fright();
+    let once = check.tape(k);
+    check.live(40, resting, &[], false);
+    check.hear(6);
+    check.fright();
+    let first = |tape: &str| tape.split(", ").next().unwrap_or("").to_string();
+    let got = format!("{}; {}", first(&once), first(&check.tape(k)));
+    let ok = once == format!("hop 0.70, {}", ["rest"; 5].join(", ")) && check.tape(k) == ["rest"; 6].join(", ");
+    row("a word that holds a hop, shouted twice", "the hop at 0.70 after one shout, rest after two", got, ok);
+
+    // a late fright, and the word of a thing
+    check.life();
+    k = check.hear(7);
+    check.live(37, resting, &[], false);
+    check.fright();
+    let got = check.tape(k);
+    let ok = !check.recall.bound(k);
+    row("a fright 3.7 s after the word", "nothing", got, ok);
+    check.life();
+    let ball = spec().kinds.iter().position(|kind| kind == "ball").expect("the contract names the ball");
+    for _ in 0..3 {
+        k = check.hear_shown(8, Some(ball));
+        check.live(40, resting, &[], false);
+    }
+    check.hear(8);
+    check.fright();
+    let named = check.recall.named(k).map_or("None".to_string(), |kind| kind.to_string());
+    let got = format!("{}; names kind {named}", check.tape(k));
+    let ok = !check.recall.bound(k) && check.recall.named(k) == Some(ball);
+    row("the word of a ball, shouted", "no stop; it names the ball", got, ok);
+
     let wide: Vec<usize> = (0..3)
         .map(|column| rows.iter().map(|r| [&r.0, &r.1, &r.2][column].chars().count()).max().unwrap_or(0))
         .collect();
@@ -378,7 +462,7 @@ fn the_twelve_lines_of_the_word_memory() {
     println!("{}", check.worst.table("the memory after each step of the lines: the largest difference from the reference"));
 
     assert!(failed.is_empty(), "lines of the word memory fail: {failed:?}");
-    assert_eq!(rows.len(), 12, "the twelve lines");
+    assert_eq!(rows.len(), 19, "the nineteen lines");
     // each line reads as the reference's own did, and every step of the reference was met
     let lines = list(&record["lines"]);
     assert_eq!(lines.len(), rows.len(), "as many lines as the reference's check has");
@@ -499,6 +583,9 @@ fn the_memory_follows_the_reference_through_its_scripts() {
                     if flag(&step["treat"]) {
                         memory.treat();
                     }
+                    if flag(&step["fright"]) {
+                        memory.fright();
+                    }
                     worst.one("sense recall before the moment (sum)", weighted(&memory.read(&repertoire.depth)), number(&step["sense"]));
                     let reached = flag(&step["reached"]);
                     count("wanted", memory.wanted.is_some() as i64);
@@ -514,6 +601,7 @@ fn the_memory_follows_the_reference_through_its_scripts() {
             count("bound", (did_number(memory.event) == 1) as i64);
             count("faded", (did_number(memory.event) == 2) as i64);
             count("named", (did_number(memory.event) == 3) as i64);
+            count("stopped", (did_number(memory.event) == 4) as i64);
             let acts: Vec<i64> = list(&after[1]).iter().map(whole).collect();
             assert_eq!(shown_acts(&memory), acts, "{at}: the acts the sense shows");
             assert_eq!(memory.shown().word, flag(&after[2]), "{at}: whether a word is on");

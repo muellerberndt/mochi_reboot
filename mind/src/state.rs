@@ -5,22 +5,32 @@
 //! save. The sections of this mind:
 //!
 //! * `seed`: the seed its call and its draws came from;
+//! * `traits`: what it was born with: its traits of one number in the order of the contract's
+//!   table, then its taste, one number a kind of toy;
 //! * `call`: its own call;
 //! * `chance`: where its two streams of draws stand;
 //! * `repertoire`: every trace with its depth, and which traces are words;
 //! * `keys`: every trace as it is compared with a heard utterance;
 //! * `heart`: its mood and its trust;
+//! * `fright`: the moments since its last fright, the moments its body is stopped for after
+//!   one, and whether a sharp sound reached it since its last moment;
 //! * `recall`: for every trace its tape, the hold and the paid windows of its binding, and its
 //!   tally a kind;
 //! * `brain`: the brain's own bytes.
 //!
-//! A save with no `keys` is read with the key of each trace's code, one with no `heart` at the
-//! mood and the trust a mind is born with, and one with no `recall` with nothing kept for a
-//! trace.
+//! A save with no `traits` is read as a Mochi with every factor at 1, the one the nursery
+//! schools: a loaded mind has the traits its save holds and draws none. A save with no `keys`
+//! is read with the key of each trace's code, one with no `heart` at the mood and the trust a
+//! mind of its traits is born with, one with no `fright` as a mind that no fright stops and no
+//! sharp sound waits for, and one with no `recall` with nothing kept for a trace.
 //!
-//! What lasts a few moments (an utterance on the ear and the window of its word, the kind a
-//! word wants, its own utterance, where the hand was, the moments since a fright, the count of
-//! moments asleep) is no part of a save: a loaded mind begins as a mind made around its brain
+//! The head ends with the save's version. Version 1 names the saves of a mind with no
+//! sections `traits` and `fright`, version 2 the saves of this mind; both are read, and a
+//! save of another version is none of this layout.
+//!
+//! What lasts a few moments apart from a fright (an utterance on the ear and the window of its
+//! word, the kind a word wants, its own utterance, where the hand was, the count of moments
+//! asleep) is no part of a save: a loaded mind begins there as a mind made around its brain
 //! does.
 
 use crate::brain::{Answer, BrainPort};
@@ -29,11 +39,15 @@ use crate::mind::{Genes, Mind};
 use crate::recall::{layout, Recall};
 use crate::repertoire::key;
 use crate::spec::spec;
+use crate::traits::Traits;
 
 /// The first bytes of a save.
 pub const MAGIC: &[u8] = b"MOCHI-MIND";
-/// The layout of the head and of the sections' frames.
-pub const VERSION: u8 = 1;
+/// The version a save is written with. The head and the sections' frames are those of
+/// version 1; version 2 adds the sections `traits` and `fright`.
+pub const VERSION: u8 = 2;
+/// The earliest version a save is read from.
+pub const EARLIEST: u8 = 1;
 
 /// Named sections of bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -84,7 +98,7 @@ impl Sections {
     pub fn from_bytes(bytes: &[u8]) -> Option<Sections> {
         let rest = bytes.strip_prefix(MAGIC)?;
         let (version, mut rest) = rest.split_first()?;
-        if *version != VERSION {
+        if !(EARLIEST..=VERSION).contains(version) {
             return None;
         }
         let mut parts = Vec::new();
@@ -168,6 +182,9 @@ impl<B: BrainPort> Mind<B, Seeded> {
         self.calm()?;
         let mut sections = Sections::new();
         sections.put("seed", self.seed.to_le_bytes().to_vec());
+        let mut traits = Vec::new();
+        put_floats(&mut traits, &self.traits.numbers());
+        sections.put("traits", traits);
         let mut call = Vec::new();
         put_floats(&mut call, &self.call);
         sections.put("call", call);
@@ -196,6 +213,11 @@ impl<B: BrainPort> Mind<B, Seeded> {
         let mut heart = Vec::new();
         put_floats(&mut heart, &[self.mood, self.trust]);
         sections.put("heart", heart);
+        let mut fright = Vec::new();
+        fright.extend_from_slice(&self.since_fright.to_le_bytes());
+        fright.extend_from_slice(&self.startled.to_le_bytes());
+        fright.push(self.scolded as u8);
+        sections.put("fright", fright);
         let (lay, m) = (layout(), &self.recall);
         let mut recall = Vec::new();
         for size in [m.hold.len(), lay.bins, lay.answers, lay.kinds] {
@@ -227,7 +249,16 @@ impl<B: BrainPort> Mind<B, Seeded> {
             own = Seeded(r.u64()?);
             words = Seeded(r.u64()?);
         }
-        let mut mind = Mind::with_chance(brain, handed, Genes::born(), own, words, &mut Seeded::new(seed, STREAM_CALL)).ok()?;
+        let traits = match sections.get("traits") {
+            Some(bytes) if bytes.len() % 8 == 0 => {
+                let mut r = Reader(bytes);
+                Traits::of_numbers(&r.floats(bytes.len() / 8)?)?
+            }
+            Some(_) => return None,
+            None => Traits::standard(),
+        };
+        let mut mind =
+            Mind::with_chance(brain, handed, Genes::born(), traits, own, words, &mut Seeded::new(seed, STREAM_CALL)).ok()?;
         mind.seed = seed;
         let width = spec().ear_width();
         if let Some(bytes) = sections.get("call") {
@@ -277,6 +308,14 @@ impl<B: BrainPort> Mind<B, Seeded> {
                 return None;
             }
             (mind.mood, mind.trust) = (heart[0], heart[1]);
+        }
+        if let Some(bytes) = sections.get("fright") {
+            let mut r = Reader(bytes);
+            let (since, startled, scolded) = (r.i64()?, r.i64()?, r.u8()?);
+            if !r.done() || since < 0 || startled < 0 || scolded > 1 {
+                return None;
+            }
+            (mind.since_fright, mind.startled, mind.scolded) = (since, startled, scolded == 1);
         }
         mind.recall = Recall::new(count);
         if let Some(bytes) = sections.get("recall") {

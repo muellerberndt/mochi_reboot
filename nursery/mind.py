@@ -50,8 +50,8 @@ import numpy as np
 
 from contract import (ANSWER, BEARINGS, EAR, FLOOR, KIND, KINDS, LOOK, MOMENT, NEED_CENTRES,
                       PER_BEARING, READINGS, RING_BEARING, RING_NEAR, RING_PER_KIND, SENSES, SLOT,
-                      SLOTS, SPEC, TUNED, adapted, along, around, bells, body_tuned, look_read,
-                      look_rows, made_up, near, rays_tuned, wrap)
+                      SLOTS, SPEC, TASTED, TUNED, adapted, along, around, bells, body_tuned,
+                      look_read, look_rows, made_up, near, rays_tuned, standard, wrap)
 from recall import NAMELESS, Recall
 from repertoire import Repertoire
 from rows import whole
@@ -73,7 +73,10 @@ GENES = {
     "heart": True,         # mood and trust move with what is lived
     "recall": True,        # the memory of heard words shows what was paid after a word
     "recite": float(RULES["said"]["recite"]),          # the chance an utterance with no word for the moment is a word
-    "rest_every": int(RULES["sleep"]["rest_every"]),   # moments between two rests while asleep
+    "rest_every": int(RULES["sleep"]["rest_every"]),   # moments between two rests while asleep; 0 for no rest
+    "consolidation": float(RULES["sleep"]["consolidation"]),   # the brain's recall consolidation in this
+                           # life (lessons of paid acts at paid moments and in a rest); None leaves the brain's own
+    "startle": int(RULES["heart"]["fright"]["startle"]),   # moments a fright stops the body for; 0 for none
     "taught_by": "all",    # the pay the brain learns from: "all", or "player" for what its player
                            # did to it alone (treat, stroke, fright, hit)
     "near": 0.3,           # metres within which a thing is the focus's thing
@@ -86,22 +89,41 @@ WEIGHTS = np.array(MOOD["weights"], dtype=float)
 
 
 class Mind:
-    def __init__(self, brain, room, seed: int = 0, **genes) -> None:
+    def __init__(self, brain, room, seed: int = 0, traits: dict | None = None, **genes) -> None:
+        """`traits`: what this Mochi is born with (spec `mind.traits`, `contract.born`); with
+        none it is the Mochi the nursery schools, every factor at 1."""
         unknown = set(genes) - set(GENES)
         if unknown:
             raise ValueError(f"no gene {sorted(unknown)[0]!r}")
         self.gene = {**GENES, **genes}
+        self.trait = standard()
+        for name, value in (traits or {}).items():
+            if name not in self.trait:
+                raise ValueError(f"no trait {name!r}")
+            self.trait[name] = [float(v) for v in value] if name == "taste" else float(value)
+        if len(self.trait["taste"]) != len(TASTED):
+            raise ValueError(f"a taste holds {len(TASTED)} numbers, one for each kind of toy")
+        self.taste = np.ones(len(KINDS))    # times the curiosity a thing of each kind gives
+        self.taste[TASTED] = self.trait["taste"]
         if self.gene["taught_by"] not in ("all", "player"):
             raise ValueError(f"taught_by is \"all\" or \"player\", not {self.gene['taught_by']!r}")
         self.brain, self.room, self.home = brain, room, brain.space
+        held = getattr(getattr(brain, "recall", None), "consolidation", None)
+        if (self.gene["consolidation"] is not None and held is not None
+                and float(held) != float(self.gene["consolidation"])):
+            brain.retune(recall_consolidation=float(self.gene["consolidation"]))
         self.rng = np.random.default_rng((seed, 5))
         self.call = adapted(EAR.code(made_up(np.random.default_rng((seed, 6)))))
         self.repertoire = Repertoire(EAR.width, seed, **{
-            k: RULES["repertoire"][k] for k in ("agree", "fade", "take", "most", "traces")})
+            **{k: RULES["repertoire"][k] for k in ("agree", "fade", "most", "traces")},
+            "take": float(RULES["repertoire"]["take"]) * self.trait["keen"]})
         self.recall = Recall(self.repertoire)
-        self.mood, self.trust = float(MOOD["start"]), float(TRUST["start"])
+        self.mood = float(MOOD["start"])
+        self.trust = float(min(1.0, TRUST["start"] * self.trait["bold"]))
         self.hand_at: np.ndarray | None = None   # where the eyes saw the hand a moment ago
         self.since_fright = 1000            # moments since the last fright
+        self.scolded = False                # a sharp sound reached it since the last moment
+        self.startled = 0                   # moments the body is stopped for after a fright
         self.reached = False                # a thing of the wanted kind lies within reach
         self.uttering = self.quiet = 0      # moments left of its utterance, and of the silence
         self.said: str | None = None        # what the utterance begun at this moment is
@@ -135,6 +157,11 @@ class Mind:
             self.recall.heard(shown, {int(t["kind"]) for t in self.things
                                       if t["distance"] <= arrive})
         return taken
+
+    def scold(self) -> None:
+        """A sharp sound reaches it, as a shout is: a fright with no hand in it, at the next
+        moment."""
+        self.scolded = True
 
     def _shown(self) -> int | None:
         """The kind of the thing the hand shows: the thing the eyes rest on where the hand, in
@@ -174,8 +201,8 @@ class Mind:
                 step, to = place - self.hand_at, at - self.hand_at
                 speed = float(np.linalg.norm(step)) / over
                 nearing = float(step @ to) / max(float(np.linalg.norm(to)), 1e-9) / over
-                fright = (nearing > FRIGHT["speed"] and distance < FRIGHT["range"]
-                          and self.since_fright >= FRIGHT["every"])
+                fright = (nearing > FRIGHT["speed"] / self.trait["jumpy"]
+                          and distance < FRIGHT["range"] and self.since_fright >= FRIGHT["every"])
                 company = (speed < TRUST["slow"] and distance < TRUST["company_range"]
                            and self.since_fright >= TRUST["calm_after"])
             close = distance < TRUST["hurt_range"]
@@ -184,22 +211,29 @@ class Mind:
             self.hand_at = None
         if "lifted" in events and self.trust < FRIGHT["lift_trust"]:
             fright = True                   # taken off the floor by a hand it does not trust
+        if self.scolded:
+            fright, self.scolded = fright or self.since_fright >= FRIGHT["every"], False
         if fright:
             self.since_fright = 0
+            self.startled = int(round(self.gene["startle"] * self.trait["jumpy"]))
             total += float(FRIGHT["pay"])
+            if self.gene["recall"]:
+                self.recall.fright()        # the word on the ear holds a stop from here on
         if not self.gene["heart"]:
             return fright
+        warm, touchy = self.trait["warm"], self.trait["touchy"]
         if "stroke" in events:
-            self.trust += TRUST["stroke"] * (1.0 - self.trust)
+            self.trust += min(1.0, TRUST["stroke"] * warm) * (1.0 - self.trust)
         if "treat" in events:
-            self.trust += TRUST["treat"] * (1.0 - self.trust)
+            self.trust += min(1.0, TRUST["treat"] * warm) * (1.0 - self.trust)
         if company:
-            self.trust += TRUST["company"] * (1.0 - self.trust)
+            self.trust += min(1.0, TRUST["company"] * warm) * (1.0 - self.trust)
         if fright:
-            self.trust -= TRUST["fright"] * self.trust
+            self.trust -= min(1.0, TRUST["fright"] * touchy) * self.trust
         if "hit" in events and close:
-            self.trust -= TRUST["hurt"] * self.trust
+            self.trust -= min(1.0, TRUST["hurt"] * touchy) * self.trust
         ease = 1.0 - float(np.max(WEIGHTS * np.asarray(sensed.raw_needs, dtype=float)))
+        ease += self.trait["sunny"]
         self.mood = float(np.clip(
             self.mood + MOOD["follow"] * (ease - self.mood) + MOOD["lift"] * total, 0.0, 1.0))
         return fright
@@ -346,7 +380,7 @@ class Mind:
             return 0.0
         last = np.asarray(surprise.last[0], dtype=float)
         total = sum(min(float(last[np.asarray(t["cells"], dtype=int)].max()), 3.0) / 3.0
-                    for t in things)
+                    * float(self.taste[t["kind"]]) for t in things)
         return float(min(self.gene["curiosity_cap"], self.gene["curiosity"] * total))
 
     # -- one moment
@@ -429,7 +463,9 @@ class Mind:
         asleep = any(e["e"] == "slept" for e in sensed.events) or (
             self.asleep_for > 0 and sensed.body[5] > 0.5)
         self.asleep_for = self.asleep_for + 1 if asleep else 0
-        rest = True if asleep and self.asleep_for % self.gene["rest_every"] == 1 else None
+        every = self.gene["rest_every"] if (self.gene["consolidation"] or 0.0) > 0.0 or (
+            self.gene["consolidation"] is None) else 0      # a rest teaches through the consolidation
+        rest = True if every > 0 and asleep and self.asleep_for % every == 1 else None
         self.now = (observation, pay, total, rest, thing, at, heading, taught)
 
     def row(self) -> np.ndarray:
@@ -460,6 +496,12 @@ class Mind:
         if mode == "led":
             labels = np.asarray(shown, dtype=int).reshape(len(SLOTS))
             answers = np.where(labels >= 0, labels, own)
+        if self.startled > 0:       # a fright stops the body: it stays and lets go of what it holds
+            self.startled -= 1
+            answers = np.array(answers)
+            answers[SLOT["drive"]] = ANSWER["drive"]["stay"]
+            answers[SLOT["hop"]] = 0
+            answers[SLOT["mouth"]] = ANSWER["mouth"]["let go"]
         self.said = None
         if self.uttering > 0:
             self.uttering -= 1

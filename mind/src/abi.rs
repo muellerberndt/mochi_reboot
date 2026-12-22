@@ -11,6 +11,15 @@
 //! six answers, the bearing the head turns to and the curiosity pay with `mind_answer`, and
 //! tells the room all three. `mind_view` gives the page's view of that moment.
 //!
+//! Between two moments the caller tells the mind what reached its ear: an utterance by its
+//! code (`mind_hear`), a sharp sound (`mind_scold`), or both for an utterance that is one.
+//! `mind_genes` sets genes by name and `mind_move` tells of another room.
+//!
+//! A mind born here (`mind_new`, `mind_born`, and `mind_load` on the bytes of a brain alone)
+//! draws the traits of its seed. A save keeps them, and a mind loaded from a save has those
+//! it was saved with. The view of the first moment after a mind is made or loaded, and of
+//! every `BORN_EVERY`th after it, tells them as `born`.
+//!
 //! The functions are written once for any brain behind `BrainPort`. `ModuleBrain` names the
 //! brain the exported module is built on.
 
@@ -20,6 +29,7 @@ use crate::mind::Mind;
 use crate::placeholder::PlaceholderBrain;
 use crate::room::{clock, sensed, view_json, Buffers, HANDED};
 use crate::state::is_save;
+use crate::traits::Traits;
 use std::alloc::{alloc, dealloc, Layout};
 
 /// The brain behind the exported module: a placeholder. A module built on it is not a pet.
@@ -32,6 +42,10 @@ pub const ANSWER_FLOATS: usize = 8;
 /// The share of a moment's surprise the usual surprise of the view takes (the mean the
 /// reference's adapter for the page keeps).
 pub const USUAL: f64 = 0.02;
+
+/// One view in this many tells what the Mochi was born with, the first one among them (as the
+/// reference's adapter for the page tells it).
+pub const BORN_EVERY: u64 = 50;
 
 /// A brain the module makes with no bytes given: a newborn of the module's own.
 pub trait Newborn: BrainPort + Sized {
@@ -55,27 +69,40 @@ pub struct Pet<B: BrainPort> {
     surprise: [f64; 2],
     /// The room's clock at the last moment given.
     time: Option<f64>,
+    /// Moments given since the mind was made or loaded, and whether the view of the last one
+    /// tells what the Mochi was born with.
+    moments: u64,
+    tells: bool,
 }
 
 impl<B: BrainPort> Pet<B> {
     fn around(mind: Mind<B, Seeded>) -> Self {
-        Pet { mind, answer: None, lit: Vec::new(), surprise: [0.0; 2], time: None }
+        Pet { mind, answer: None, lit: Vec::new(), surprise: [0.0; 2], time: None, moments: 0, tells: false }
     }
 
-    /// A mind around a brain, born from a seed.
+    /// A mind around a brain, born from a seed: its call, its draws and its traits are the
+    /// seed's.
     pub fn born(brain: B, seed: u32) -> Answer<Self> {
-        Ok(Pet::around(Mind::new(brain, HANDED, seed as u64)?))
+        let seed = seed as u64;
+        Ok(Pet::around(Mind::with_traits(brain, HANDED, seed, Traits::born(seed))?))
     }
 
-    /// A mind from bytes: a save of the mind, or the bytes of a brain alone (a newborn the
-    /// page ships beside the module), which carry no seed and are given the seed 0.
+    /// A mind around the brain of these bytes (a newborn the page ships beside the module),
+    /// born from a seed. None where the bytes are a save of a mind or no brain's.
+    pub fn born_of(bytes: &[u8], seed: u32) -> Option<Self> {
+        if is_save(bytes) {
+            return None;
+        }
+        Pet::born(B::load(bytes)?, seed).ok()
+    }
+
+    /// A mind from bytes: a save of the mind, which has the traits it was saved with, or the
+    /// bytes of a brain alone, which carry no seed and are born from the seed 0.
     pub fn loaded(bytes: &[u8]) -> Option<Self> {
-        let mind = if is_save(bytes) {
-            Mind::load(bytes, HANDED)?
-        } else {
-            Mind::new(B::load(bytes)?, HANDED, 0).ok()?
-        };
-        Some(Pet::around(mind))
+        if is_save(bytes) {
+            return Some(Pet::around(Mind::load(bytes, HANDED)?));
+        }
+        Pet::born_of(bytes, 0)
     }
 
     /// An utterance's code as the ear gives it.
@@ -85,6 +112,28 @@ impl<B: BrainPort> Pet<B> {
         }
         let code: Vec<f64> = code.iter().map(|v| *v as f64).collect();
         Ok(self.mind.hear(&code))
+    }
+
+    /// A sharp sound reaches it, as a shout is: a fright with no hand in it, at the next moment.
+    pub fn scold(&mut self) {
+        self.mind.scold();
+    }
+
+    /// Sets genes of the mind from JSON: an object of gene names and values (`Genes::given`),
+    /// as a mind made with them has them (`Mind::set_genes`). A text that names no gene or
+    /// gives a value of another kind changes no gene.
+    pub fn genes(&mut self, text: &str) -> Answer<()> {
+        let given = serde_json::from_str(text).map_err(|error| format!("genes are JSON ({error})"))?;
+        let gene = self.mind.gene.given(&given)?;
+        self.mind.set_genes(gene)
+    }
+
+    /// Another room: the map is emptied and keeps what it learned, and the next moment is the
+    /// first on the new room's clock.
+    pub fn moved(&mut self) -> Answer<()> {
+        self.mind.move_room(HANDED)?;
+        self.time = None;
+        Ok(())
     }
 
     /// One moment on what the room's four buffers held.
@@ -102,12 +151,20 @@ impl<B: BrainPort> Pet<B> {
         let told = self.mind.brain.view_surprise().unwrap_or(0.0);
         self.surprise = [told, self.surprise[1] + USUAL * (told - self.surprise[1])];
         self.lit = sensed.lit;
+        self.tells = self.moments % BORN_EVERY == 0;
+        self.moments += 1;
         Ok(())
+    }
+
+    /// The room's clock at the last moment given, in seconds: none before the first moment of
+    /// a room.
+    pub fn clock(&self) -> Option<f64> {
+        self.time
     }
 
     /// The mind's view of the last moment for the page, as JSON.
     pub fn view(&self) -> String {
-        view_json(&self.mind, &self.lit, self.surprise)
+        view_json(&self.mind, &self.lit, self.surprise, self.tells)
     }
 
     /// The mind and its brain as bytes.
@@ -192,8 +249,8 @@ pub unsafe extern "C" fn mind_release(ptr: *mut u8) {
     }
 }
 
-/// A mind around a newborn of the module's own, born from a seed; null where the module
-/// carries none.
+/// A mind around a newborn of the module's own, born from a seed: its call, its draws and
+/// its traits are the seed's. Null where the module carries no newborn.
 #[no_mangle]
 pub extern "C" fn mind_new(seed: u32) -> *mut Pet<ModuleBrain> {
     match ModuleBrain::newborn(seed).and_then(|brain| Pet::born(brain, seed).ok()) {
@@ -202,8 +259,22 @@ pub extern "C" fn mind_new(seed: u32) -> *mut Pet<ModuleBrain> {
     }
 }
 
-/// A mind from the bytes `mind_save` gave, or from the bytes of a brain alone; null where
-/// they cannot be read.
+/// A mind around the brain of these bytes, born from a seed: a newborn that a page ships
+/// beside the module becomes a Mochi of its own seed. Null where the bytes are a save of a
+/// mind (`mind_load` reads those) or no brain's.
+///
+/// # Safety
+/// `ptr` points at `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn mind_born(ptr: *const u8, len: usize, seed: u32) -> *mut Pet<ModuleBrain> {
+    match Pet::born_of(slice(ptr, len), seed) {
+        Some(pet) => Box::into_raw(Box::new(pet)),
+        None => core::ptr::null_mut(),
+    }
+}
+
+/// A mind from the bytes `mind_save` gave, with the traits it was saved with, or from the
+/// bytes of a brain alone, born from the seed 0; null where they cannot be read.
 ///
 /// # Safety
 /// `ptr` points at `len` readable bytes.
@@ -235,6 +306,49 @@ pub unsafe extern "C" fn mind_drop(m: *mut Pet<ModuleBrain>) {
 pub unsafe extern "C" fn mind_hear(m: *mut Pet<ModuleBrain>, code: *const f32, count: usize) {
     if let Some(pet) = pet(m) {
         let _ = pet.hear(slice(code, count));
+    }
+}
+
+/// A sharp sound reaches the ear, as a shout is: a fright with no hand in it at the next
+/// moment, at most one fright in the contract's `every` moments. An utterance that is a sharp
+/// sound is told with `mind_hear` and then with this.
+#[no_mangle]
+pub extern "C" fn mind_scold(m: *mut Pet<ModuleBrain>) {
+    if let Some(pet) = pet(m) {
+        pet.scold();
+    }
+}
+
+/// Sets genes of the mind: `len` bytes of JSON, an object of gene names and values as the
+/// reference takes them (`{"startle": 0, "taught_by": "player", "consolidation": null}`).
+/// Gives 1 where every gene named was set, and 0 with no gene changed where the text cannot be
+/// read, names no gene of the mind, gives a value of another kind, or the brain refuses its
+/// recall consolidation. Genes are no part of a save: a caller sets them after `mind_new` or
+/// `mind_load`.
+///
+/// # Safety
+/// `text` points at `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn mind_genes(m: *mut Pet<ModuleBrain>, text: *const u8, len: usize) -> u32 {
+    let Some(pet) = pet(m) else {
+        return 0;
+    };
+    match core::str::from_utf8(slice(text, len)) {
+        Ok(text) => pet.genes(text).is_ok() as u32,
+        Err(_) => 0,
+    }
+}
+
+/// Another room: the map is emptied and keeps what it learned, what was on the ear and where
+/// the hand was are let go, and the next moment is the first on the new room's clock. A move
+/// the brain refuses stops the module with the refusal.
+#[no_mangle]
+pub extern "C" fn mind_move(m: *mut Pet<ModuleBrain>) {
+    let Some(pet) = pet(m) else {
+        return;
+    };
+    if let Err(refusal) = pet.moved() {
+        panic!("the mind's move stopped: {refusal}");
     }
 }
 
@@ -291,7 +405,9 @@ pub unsafe extern "C" fn mind_answer(m: *mut Pet<ModuleBrain>, out: *mut f32, ca
     n
 }
 
-/// The mind's view of the last moment, as a buffer of JSON.
+/// The mind's view of the last moment, as a buffer of JSON. The view of the first moment
+/// after the mind was made or loaded, and of every 50th after it, holds `born`: the traits
+/// this Mochi was born with, the taste as a number by the name of the kind of toy.
 #[no_mangle]
 pub extern "C" fn mind_view(m: *mut Pet<ModuleBrain>) -> *mut u8 {
     match pet(m) {

@@ -7,7 +7,7 @@
 //                    (believed places, the focus, the thought bubble, chips of pay); mood and trust
 //                    as two numbers, and who moves the body (the brain, or under a local bridge the
 //                    mother of the nursery), where the mind view holds them
-//   the word chips   a press says a word to Mochi's ear
+//   the word chips   a press says a word to Mochi's ear; with the shift key down the word is shouted
 //   a line of timings from the two workers
 //
 // Keys under the flag: H (hand), L (light dot), T (toy box), Z (closer look). The mouse wheel sets the
@@ -56,7 +56,8 @@ const PANELS = `
     <div id="leader" class="leader" hidden></div>
     <div class="mind-body">
       <section id="needs-section"><div class="label">Needs</div><div id="needs" class="needs"></div>
-        <div id="heart" class="mood-trust" hidden title="Mood and trust, each from 0 to 1">Mood <b></b> Trust <b></b></div></section>
+        <div id="heart" class="mood-trust" hidden title="Mood and trust, each from 0 to 1">Mood <b></b> Trust <b></b></div>
+        <div id="born" class="mood-trust born" hidden title="What this Mochi was born with: each number moves one rule of its mind"></div></section>
       <section id="pay-section"><div class="label">What a moment paid</div>
         <div id="pay-pills" class="pay-pills"></div>
         <canvas id="tape" class="tape" aria-hidden="true"></canvas>
@@ -145,7 +146,7 @@ function buildChips(row, words, { onSay, onAdd, limit = 12 }) {
       return;
     }
     chip.classList.add('said'); setTimeout(() => chip.classList.remove('said'), 260);
-    onSay(chip.dataset.word, chip);
+    onSay(chip.dataset.word, chip, event.shiftKey);
     chip.blur();
   };
   draw();
@@ -208,6 +209,15 @@ export async function start(page) {
   sim.onMind(mindView => {                                           // shown where the mind view holds them
     heart.hidden = !(Number.isFinite(mindView.mood) && Number.isFinite(mindView.trust));
     if (!heart.hidden) { mood.textContent = mindView.mood.toFixed(2); trust.textContent = mindView.trust.toFixed(2); }
+    if (mindView.born) {                                             // what it was born with, as the mind tells it
+      const b = mindView.born, tastes = Object.entries(b.taste || {}).sort((x, y) => y[1] - x[1]);
+      const traits = ['bold', 'warm', 'touchy', 'jumpy', 'keen'].filter(name => Number.isFinite(b[name])).map(name => `${name} <b>${b[name].toFixed(2)}</b>`);
+      if (Number.isFinite(b.sunny)) traits.push(`sunny <b>${b.sunny >= 0 ? '+' : ''}${b.sunny.toFixed(2)}</b>`);
+      const likes = tastes.slice(0, 2).map(([kind]) => kind).join(', '), dull = tastes.slice(-1).map(([kind]) => kind).join('');
+      const text = `Born ${traits.join(' ')}${tastes.length ? ` &middot; likes <b>${likes}</b>, finds <b>${dull}</b> dull` : ''}`;
+      const born = $('born');
+      if (born.dataset.text !== text) { born.innerHTML = text; born.dataset.text = text; born.hidden = false; }
+    }
     leader.hidden = !mindView.leader;
     if (leader.hidden) return;
     // the teacher's behaviour is never taken for the brain's: the line names who moves the body
@@ -261,9 +271,9 @@ export async function start(page) {
   const pet = page.pet();
   if (!pet.words || !pet.words.length) pet.words = wordsFromSeed(pet.seed);
   const chipRow = buildChips(chips, pet.words, {
-    async onSay(word) {
+    async onSay(word, chip, loud) {             // with the shift key down the word is shouted
       if (hooks.wordSound) sound.play(hooks.wordSound(word), hooks.soundRate); else sound.word(word);
-      heard(await hooks.wordCode(word));
+      heard(await hooks.wordCode(word), !!loud);
     },
     onAdd() { page.saveNow('word'); },
   });

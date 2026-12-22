@@ -40,7 +40,7 @@ The page shows the room, one big button and two small icons, and no text beside 
 - **Treat**, the big button or the space bar: gives Mochi a treat.
 - **The pointer** is your hand in the room at all times. Move slowly over Mochi to stroke. Tap a thing to use it: a lever gives food, a bell rings, a lamp and a radio switch, a wind-up mouse runs. Press and move to carry: a toy follows the hand, and a toy let go while the hand moves fast is thrown. Press on Mochi and move, and the hand picks Mochi up and carries it; let go, and it is set down. Hold the hand at a thing to show it: while Mochi looks at the thing or at your hand, a soft light lies under the thing, and a word said in these moments is a name for it.
 - **The toy box**, the first icon: pick a colour and a size, then drag a toy into the room, or tap a toy and tap the floor. To take a toy out of the room, carry it back onto the toy box. Escape puts the toy box away.
-- **The microphone**, the second icon: one press turns it on, the next turns it off. The sound stays in your browser. A stroke through the icon means that the browser gave no microphone or that the page has no ear module.
+- **The microphone**, the second icon: one press turns it on, the next turns it off. The sound stays in your browser. A stroke through the icon means that the browser gave no microphone or that the page has no ear module. A word said at twice your usual level or more is a shout: it gives Mochi a fright, which stops what it was doing and costs trust as a rushing hand does. The page takes your usual level from the last words it heard and knows it from the third word on.
 
 Sound starts with the first press of the pointer or of a key.
 
@@ -48,7 +48,7 @@ What Mochi's mind holds shows in the room and nowhere else. Its mood and its tru
 
 ### The panels of `?dev=1`
 
-With `?dev=1` in the address the page adds the panels for work on Mochi: the name plate with the keepsake file, the saved days and the diary; a tool bar with the light dot (L), the closer look (Z, or the mouse wheel) and the switch for the page's sounds; the word chips; the "Mochi's mind" panel with its switches for the marks in the room (believed places, focus, thought bubble, chips of pay); and a line of timings from the two workers. Under the flag H gives the hand back and T opens the toy box.
+With `?dev=1` in the address the page adds the panels for work on Mochi: the name plate with the keepsake file, the saved days and the diary; a tool bar with the light dot (L), the closer look (Z, or the mouse wheel) and the switch for the page's sounds; the word chips (a press says the word to Mochi's ear, and with the shift key down the word is shouted); the "Mochi's mind" panel with its switches for the marks in the room (believed places, focus, thought bubble, chips of pay); and a line of timings from the two workers. Under the flag H gives the hand back and T opens the toy box.
 
 ## What is stored
 

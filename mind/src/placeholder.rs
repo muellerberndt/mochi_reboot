@@ -1,7 +1,7 @@
 //! A placeholder where the brain goes.
 //!
 //! `PlaceholderBrain` is no brain. It answers `stay` at every moment, its map holds nothing,
-//! it has no focus, no records and no arousal, and it learns nothing. It stands behind the
+//! it has no focus, no records, no arousal and no recall memory, and it learns nothing. It stands behind the
 //! exported module so that every call of the module's interface can be exercised from end to
 //! end. A module built on it is not a pet.
 
@@ -90,6 +90,14 @@ impl BrainPort for PlaceholderBrain {
     }
 
     fn set_arousal(&mut self, _level: f64) {}
+
+    fn consolidation(&self) -> Option<f64> {
+        None
+    }
+
+    fn retune_consolidation(&mut self, _consolidation: f64) -> Answer<()> {
+        Ok(())
+    }
 
     fn retune(&mut self, _temperature: f64) -> Answer<()> {
         Ok(())

@@ -208,7 +208,7 @@ export function create(emit) {
       // for four seconds of every twelve a word wants the first thing the map believes in
       recall: { acts: {}, wanted: believed.length && t % 12 < 4 ? believed[0].kind : null, word: t % 12 < 2.4, event: null },
     };
-    if (events.some(event => event.e === 'said')) view.said = { code: new Array(EAR_CODE).fill(0), source: 'fixture' };
+    if (events.some(event => event.e === 'said')) view.said = { code: new Array(EAR_CODE).fill(0), what: 'call' };
     recalledIn -= 0.1;
     if (recalledIn <= 0) { recalledIn = 7; view.recalled = { moment: Math.floor(t * 10), strength: 0.7 }; }
     return view;

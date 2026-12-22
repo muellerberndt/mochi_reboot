@@ -8,7 +8,10 @@ answer at a moment follows from those senses, so a brain can learn it from them.
   rest    tired (0.7): walk to the bed and lie down (with no bed known, where it stands);
           lying, stay down while tired at 0.5 or more. A body that lies down untired gets up.
   flee    the hand in view nearer than its trust allows (0.9 m at no trust, nothing from a
-          trust of 0.5 on): walk away from it
+          trust of 0.5 on): back away from it, turned to it; with something close behind, stay.
+          The turn is the turn to the hand, as in every habit with the hand, and the drive
+          tells the fear: a young brain reads the drive from its trust and the hand's
+          distance, and does not learn a turn whose side changes with its trust
   obey    the word on the ear shows acts (the sense `recall`), trust at 0.35 or more: give the
           answers it shows, slot by slot; the other slots rest
   eat     hungry, food known: walk to it and take it
@@ -126,9 +129,10 @@ class Mother:
                 drive, turn = self._steer(bed, sensed)
             mouth = LET_GO if holding else HOLD
         elif in_view and hand["distance"] < flight:
-            self.doing = "flee"
-            away = {"bearing": wrap(hand["bearing"] + np.pi), "distance": 9.0}
-            drive, turn = self._steer(away, sensed)
+            self.doing = "flee"         # she backs away with her eyes on the hand
+            bearing = float(hand["bearing"])
+            turn = LEFT if bearing > 0.2 else RIGHT if bearing < -0.2 else NONE
+            drive = STAY if sensed.rays[8] > np.exp(-0.25) else BACK    # cornered, she stays
         elif recalled["acts"] and trust >= self.wary:
             self.doing = "obey"
             acts = recalled["acts"]

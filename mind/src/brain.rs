@@ -2,9 +2,9 @@
 //!
 //! `BrainPort` holds the calls the reference mind makes on the library's brain, and no other:
 //! the senses it was composed on, the map of the room, the focus, the gains of the orienting,
-//! the arousal, one lived moment, what the bound records say, the choice's temperature, and
-//! the bytes of a saved brain. The mind is written against this trait; a brain behind it is an
-//! adapter of a few lines a call.
+//! the arousal, one lived moment, what the bound records say, the choice's temperature, the
+//! consolidation of its recall memory, and the bytes of a saved brain. The mind is written
+//! against this trait; a brain behind it is an adapter of a few lines a call.
 //!
 //! A call that the brain refuses gives the refusal as text, and the mind's moment ends with it.
 
@@ -161,6 +161,17 @@ pub trait BrainPort {
 
     /// Sets the arousal's level. A brain with no arousal takes no notice.
     fn set_arousal(&mut self, level: f64);
+
+    // -- the recall memory
+
+    /// The consolidation of the brain's recall memory (`brain.recall.consolidation`): what
+    /// the memory teaches the cortex of paid acts, at paid moments and in a rest. None for a
+    /// brain with no recall memory.
+    fn consolidation(&self) -> Option<f64>;
+
+    /// Sets the consolidation of the recall memory (`brain.retune(recall_consolidation=)`).
+    /// The mind asks only a brain that holds a recall memory.
+    fn retune_consolidation(&mut self, consolidation: f64) -> Answer<()>;
 
     // -- the moment
 

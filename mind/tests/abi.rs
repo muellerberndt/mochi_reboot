@@ -7,15 +7,19 @@
 mod support;
 
 use mochi_mind::abi::{
-    mind_answer, mind_buffer, mind_buffer_len, mind_drop, mind_hear, mind_load, mind_moment, mind_new, mind_release,
-    mind_save, mind_view, Pet, ANSWER_FLOATS, USUAL,
+    mind_answer, mind_born, mind_buffer, mind_buffer_len, mind_drop, mind_genes, mind_hear, mind_load, mind_moment, mind_move,
+    mind_new, mind_release, mind_save, mind_scold, mind_view, Pet, ANSWER_FLOATS, BORN_EVERY, USUAL,
 };
 use mochi_mind::chance::{Chance, Seeded, STREAM_CALL};
 use mochi_mind::coding::{ear_code, made_up, made_up_draws};
-use mochi_mind::mind::Mind;
-use mochi_mind::room::{Buffers, EVENT_FLOATS, HANDED, SEEN_FLOATS};
+use mochi_mind::mind::{Mind, TaughtBy, LONG_SINCE};
+use mochi_mind::num::round_half_even;
+use mochi_mind::room::{
+    sensed, Buffers, AT_BODY, AT_PLACE, EVENT_FLOATS, EVENT_NAMES, HANDED, SEEN_FLOATS, SEEN_KIND, SEEN_X, SEEN_Z,
+};
 use mochi_mind::spec::spec;
-use mochi_mind::state::{is_save, Sections, MAGIC};
+use mochi_mind::state::{is_save, Sections, EARLIEST, MAGIC, VERSION};
+use mochi_mind::traits::Traits;
 use mochi_mind::PlaceholderBrain;
 use serde_json::Value;
 use support::{EchoBrain, Lab, Taken};
@@ -54,6 +58,22 @@ fn moment(m: *mut Pet<PlaceholderBrain>, t: &Taken) {
             t.events.len() / EVENT_FLOATS,
         )
     }
+}
+
+/// One moment of the room and of the module on it, as the page runs them: the six answers,
+/// which the room is told, and the view.
+///
+/// # Safety
+/// `m` is a handle of the module that has not been dropped.
+unsafe fn lived(m: *mut Pet<PlaceholderBrain>, lab: &Lab) -> (Vec<i64>, Value) {
+    let t = lab.moment();
+    moment(m, &t);
+    let mut answer = [f32::NAN; ANSWER_FLOATS];
+    assert_eq!(mind_answer(m, answer.as_mut_ptr(), ANSWER_FLOATS), ANSWER_FLOATS);
+    let slots: Vec<i64> = answer[..6].iter().map(|a| *a as i64).collect();
+    lab.act(&slots, answer[6] as f64, answer[7] as f64);
+    let view = serde_json::from_slice(&taken(mind_view(m))).expect("the view is JSON");
+    (slots, view)
 }
 
 #[test]
@@ -116,7 +136,12 @@ fn the_module_lives_moments_on_the_room_from_end_to_end() {
         let (mood, trust) = (view["mood"].as_f64().unwrap(), view["trust"].as_f64().unwrap());
         assert!((mood - (*m).mind.mood).abs() < 5.1e-6 && (trust - (*m).mind.trust).abs() < 5.1e-6);
         assert!(mood > 0.0 && mood < 1.0 && mood != s.mood.start, "a mood that follows the needs");
-        assert_eq!(trust, s.trust.start, "a trust no hand moved");
+        // a newborn of the module has the traits of its seed, and its trust begins at the
+        // contract's times its `bold`
+        assert_eq!((*m).mind.traits, Traits::born(7), "the traits of the seed");
+        let began = (s.trust.start * (*m).mind.traits.bold).min(1.0);
+        assert!((*m).mind.trust == began && (trust - began).abs() < 5.1e-6 && began != s.trust.start, "a trust no hand moved");
+        assert!(view.get("born").is_none(), "the traits are told at the first moment and every {BORN_EVERY}th");
         assert_eq!(view["fright"], false);
         assert_eq!(view["recall"]["event"], Value::Null);
         assert_eq!(view["recall"]["acts"], serde_json::json!({}));
@@ -129,7 +154,8 @@ fn the_module_lives_moments_on_the_room_from_end_to_end() {
         let saved = taken(mind_save(m));
         assert!(is_save(&saved) && saved.starts_with(MAGIC));
         let sections = Sections::from_bytes(&saved).expect("a save is sections");
-        assert_eq!(sections.names(), ["seed", "call", "chance", "repertoire", "keys", "heart", "recall", "brain"]);
+        assert_eq!(saved[MAGIC.len()], VERSION, "the head ends with the save's version");
+        assert_eq!(sections.names(), ["seed", "traits", "call", "chance", "repertoire", "keys", "heart", "fright", "recall", "brain"]);
         assert_eq!(sections.get("seed"), Some(&7u64.to_le_bytes()[..]));
         assert_eq!(sections.get("brain"), Some(&b"placeholder"[..]));
         let again = mind_load(saved.as_ptr(), saved.len());
@@ -143,15 +169,27 @@ fn the_module_lives_moments_on_the_room_from_end_to_end() {
         assert_eq!((*again).mind.repertoire.word, (*m).mind.repertoire.word);
         assert_eq!((*again).mind.repertoire.heard, 1);
         assert_eq!(((*again).mind.mood, (*again).mind.trust), ((*m).mind.mood, (*m).mind.trust), "the heart is kept");
+        assert_eq!((*again).mind.traits, (*m).mind.traits, "the traits are kept");
         assert_eq!(mind_answer(again, answer.as_mut_ptr(), ANSWER_FLOATS), 0, "a loaded mind begins before its first moment");
         moment(again, &t);
         assert_eq!(mind_answer(again, answer.as_mut_ptr(), ANSWER_FLOATS), ANSWER_FLOATS);
         mind_drop(again);
 
-        // the bytes of a brain alone: a newborn the page ships beside the module
+        // the bytes of a brain alone: a newborn the page ships beside the module, born from
+        // the seed the caller gives
+        let newborn = mind_born(b"placeholder".as_ptr(), 11, 21);
+        assert!(!newborn.is_null());
+        assert_eq!(((*newborn).mind.seed, &(*newborn).mind.traits), (21, &Traits::born(21)), "a newborn of the seed 21");
+        assert_eq!((*newborn).mind.call, Mind::new(PlaceholderBrain, HANDED, 21).unwrap().call, "the call of the seed");
+        assert_eq!(mind_answer(newborn, answer.as_mut_ptr(), ANSWER_FLOATS), 0, "a newborn begins before its first moment");
+        mind_drop(newborn);
+        assert!(mind_born(saved.as_ptr(), saved.len(), 21).is_null(), "a save is no newborn: it has its own seed and traits");
+        assert!(mind_born(b"no brain".as_ptr(), 8, 21).is_null());
+        assert!(mind_born(core::ptr::null(), 0, 21).is_null());
+        // loaded with no seed they are born from the seed 0
         let newborn = mind_load(b"placeholder".as_ptr(), 11);
         assert!(!newborn.is_null());
-        assert_eq!((*newborn).mind.seed, 0, "the bytes of a brain carry no seed");
+        assert_eq!(((*newborn).mind.seed, &(*newborn).mind.traits), (0, &Traits::born(0)), "the bytes of a brain carry no seed");
         mind_drop(newborn);
 
         // bytes that are neither are refused
@@ -162,11 +200,231 @@ fn the_module_lives_moments_on_the_room_from_end_to_end() {
         // a call with no mind does nothing
         let none: *mut Pet<PlaceholderBrain> = core::ptr::null_mut();
         mind_hear(none, code.as_ptr(), code.len());
+        mind_scold(none);
+        mind_move(none);
+        assert_eq!(mind_genes(none, b"{}".as_ptr(), 2), 0);
         moment(none, &t);
         assert_eq!(mind_answer(none, answer.as_mut_ptr(), ANSWER_FLOATS), 0);
         assert_eq!(mind_answer(m, core::ptr::null_mut(), ANSWER_FLOATS), 0);
         assert!(mind_view(none).is_null() && mind_save(none).is_null());
         mind_drop(none);
+        mind_drop(m);
+    }
+}
+
+#[test]
+fn a_sharp_sound_frightens_at_the_next_moment_and_stops_the_body() {
+    let s = spec();
+    // the placeholder holds; a stopped body stays, does not hop and lets go
+    let (rest, stop) = (vec![1i64, 1, 0, 1, 0, 0], vec![1i64, 1, 0, 0, 0, 0]);
+    assert_eq!((s.stay, s.let_go, s.fright.startle, s.fright.every), (1, 0, 6, 10), "the contract's start");
+    let m = mind_new(9);
+    let lab = Lab::new(2);
+    lab.place(1.5, 1.2, 0.0);
+    // SAFETY: `m` is a handle of the module, and each buffer holds what its count says.
+    unsafe {
+        // the start of this Mochi lasts the contract's moments times its `jumpy`, and a fright
+        // takes the contract's share of its trust times its `touchy`
+        let traits = (*m).mind.traits.clone();
+        let start = round_half_even(s.fright.startle as f64 * traits.jumpy) as i64;
+        assert!(start == 8 && traits.jumpy > 1.0, "the Mochi of the seed 9 is stopped for eight moments");
+        let (answers, view) = lived(m, &lab);
+        assert_eq!((answers, &view["fright"]), (rest.clone(), &Value::from(false)), "a quiet moment");
+
+        // a sharp sound waits for the next moment and frightens there, with no hand in the room
+        mind_scold(m);
+        assert!((*m).mind.scolded && (*m).mind.startled == 0);
+        let trust = (*m).mind.trust;
+        let (answers, view) = lived(m, &lab);
+        assert_eq!(view["fright"], true);
+        assert_eq!(answers, stop, "the fright's own moment is the first the body is stopped for");
+        assert_eq!(view["answers"], serde_json::json!(stop), "the view tells what the body was given");
+        assert_eq!((*m).mind.own, rest, "the brain's own answers stay its own");
+        assert!(!(*m).mind.scolded && (*m).mind.since_fright == 0 && (*m).mind.startled == start - 1);
+        assert_eq!((*m).mind.trust, trust - (s.trust.fright * traits.touchy).min(1.0) * trust, "a fright lowers the trust");
+        assert!(traits.touchy > 1.0 && (*m).mind.trust < trust - s.trust.fright * trust, "more than it lowers the standard Mochi's");
+        assert!((view["pay"]["total"].as_f64().unwrap() - s.fright.pay).abs() < 1e-4, "the fright's pay is in the total");
+
+        // a second sharp sound, sooner after it than a fright may come again, frightens no one
+        mind_scold(m);
+        for n in 1..start {
+            let (answers, view) = lived(m, &lab);
+            assert_eq!((answers, &view["fright"]), (stop.clone(), &Value::from(false)), "stopped, moment {n} after the fright");
+            assert!(!(*m).mind.scolded, "a sharp sound is let go at the next moment whether it frightens or not");
+        }
+        let (answers, _) = lived(m, &lab);
+        assert_eq!((answers, (*m).mind.startled), (rest.clone(), 0), "the stop is over after the moments of its start");
+
+        // an utterance that is a sharp sound is heard and then told as one: at the first moment
+        // a fright may come again it frightens, a moment sooner it does not
+        let code: Vec<f32> = utterance(21).iter().map(|v| *v as f32).collect();
+        while (*m).mind.since_fright < s.fright.every - 2 {
+            lived(m, &lab);
+        }
+        mind_hear(m, code.as_ptr(), code.len());
+        mind_scold(m);
+        assert!((*m).mind.heard.is_some() && (*m).mind.scolded);
+        let (answers, view) = lived(m, &lab);
+        assert_eq!((answers, &view["fright"], (*m).mind.since_fright), (rest.clone(), &Value::from(false), s.fright.every - 1));
+        mind_hear(m, code.as_ptr(), code.len());
+        mind_scold(m);
+        let (answers, view) = lived(m, &lab);
+        assert_eq!((answers, &view["fright"], (*m).mind.since_fright), (stop.clone(), &Value::from(true), 0));
+
+        // a save keeps the fright: the moments since it, the moments left of the stop and a
+        // sharp sound that waits
+        lived(m, &lab);
+        mind_scold(m);
+        let saved = taken(mind_save(m));
+        let sections = Sections::from_bytes(&saved).expect("a save is sections");
+        assert_eq!(sections.get("fright").map(|bytes| bytes.len()), Some(17));
+        let again = mind_load(saved.as_ptr(), saved.len());
+        assert!(!again.is_null());
+        assert_eq!(
+            ((*again).mind.since_fright, (*again).mind.startled, (*again).mind.scolded),
+            (1, start - 2, true),
+            "the fright as it was saved"
+        );
+        assert_eq!(((*m).mind.since_fright, (*m).mind.startled, (*m).mind.scolded), (1, start - 2, true));
+        // the loaded mind goes on as the saved one does: stopped for as long, and no fright of
+        // the sharp sound that waited
+        let other = Lab::new(2);
+        other.place(1.5, 1.2, 0.0);
+        for n in 2..start + 2 {
+            let ((answers, view), (answers_again, view_again)) = (lived(m, &lab), lived(again, &other));
+            let want = if n < start { &stop } else { &rest };
+            assert_eq!((&answers, &answers_again), (want, want), "moment {n} after the fright");
+            assert_eq!((&view["fright"], &view_again["fright"]), (&Value::from(false), &Value::from(false)));
+            assert_eq!((*again).mind.since_fright, (*m).mind.since_fright);
+        }
+        mind_drop(again);
+        mind_drop(m);
+    }
+}
+
+#[test]
+fn genes_are_set_by_name_through_the_module() {
+    let m = mind_new(4);
+    let none: *mut Pet<PlaceholderBrain> = core::ptr::null_mut();
+    // SAFETY: `m` is a handle of the module, and each text is as long as its length says.
+    unsafe {
+        let born = (*m).mind.gene.clone();
+        let set = |text: &str| mind_genes(m, text.as_ptr(), text.len());
+        let given = r#"{"startle": 0, "rest_every": 3, "taught_by": "player", "heart": false, "near": 0.4, "ear_gain": 1}"#;
+        assert_eq!(set(given), 1);
+        let gene = (*m).mind.gene.clone();
+        assert_eq!(
+            (gene.startle, gene.rest_every, gene.taught_by, gene.heart, gene.near, gene.ear_gain),
+            (0, 3, TaughtBy::Player, false, 0.4, 1.0)
+        );
+        let mut others = gene.clone();
+        (others.startle, others.rest_every, others.taught_by) = (born.startle, born.rest_every, born.taught_by);
+        (others.heart, others.near, others.ear_gain) = (born.heart, born.near, born.ear_gain);
+        assert_eq!(others, born, "a gene the text does not name stays as it was");
+
+        // a text that cannot be read, a name that is no gene and a value of another kind change
+        // no gene, also where the text names a gene before them
+        for text in [
+            r#"{"startle": 0.5}"#,
+            r#"{"startle": 2, "tail": 1}"#,
+            r#"{"taught_by": "keeper"}"#,
+            r#"{"taught_by": 1}"#,
+            r#"{"heart": 1}"#,
+            r#"{"near": "far"}"#,
+            r#"{"near": null}"#,
+            r#"{"consolidation": "much"}"#,
+            r#"{"consolidation": true}"#,
+            r#"{"startle": 2"#,
+            "[1]",
+            "startle",
+            "",
+        ] {
+            assert_eq!(set(text), 0, "{text}");
+            assert_eq!((*m).mind.gene, gene, "{text} changes no gene");
+        }
+        assert_eq!(set("{}"), 1, "a text that names no gene changes none");
+        assert_eq!((*m).mind.gene, gene);
+        // the gene `consolidation` takes a number, or null to leave the brain's own
+        assert_eq!(born.consolidation, Some(spec().consolidation), "the consolidation a mind is born with is the contract's");
+        assert_eq!(set(r#"{"consolidation": null}"#), 1);
+        assert_eq!((*m).mind.gene.consolidation, None);
+        assert_eq!(set(r#"{"consolidation": 1.5}"#), 1);
+        assert_eq!((*m).mind.gene.consolidation, Some(1.5));
+        assert_eq!(set(r#"{"consolidation": 0}"#), 1);
+        assert_eq!((*m).mind.gene, gene, "the genes as they were");
+        assert_eq!(mind_genes(m, [0xffu8, 0xfe].as_ptr(), 2), 0, "bytes that are no text");
+        assert_eq!(mind_genes(none, given.as_ptr(), given.len()), 0, "no mind, no genes");
+
+        // with the gene `startle` at 0 a fright stops no body, and with `heart` off it moves no trust
+        let lab = Lab::new(6);
+        lab.place(1.5, 1.2, 0.0);
+        lived(m, &lab);
+        mind_scold(m);
+        let trust = (*m).mind.trust;
+        let (answers, view) = lived(m, &lab);
+        assert_eq!(view["fright"], true);
+        assert_eq!((answers, (*m).mind.startled), (vec![1, 1, 0, 1, 0, 0], 0), "a fright that stops no body");
+        assert_eq!((*m).mind.trust, trust);
+
+        // genes are no part of a save: a loaded mind has those it is born with
+        let saved = taken(mind_save(m));
+        let again = mind_load(saved.as_ptr(), saved.len());
+        assert_eq!((*again).mind.gene, born);
+        mind_drop(again);
+        mind_drop(m);
+    }
+}
+
+#[test]
+fn another_room_empties_the_map_and_begins_its_clock() {
+    let mut pet = Pet::born(EchoBrain::new(true), 5).unwrap();
+    let lab = Lab::new(1);
+    lab.place(1.5, 1.2, 0.6);
+    lab.add("ball", 1.5 + 0.8 * 0.6f64.sin(), 1.2 + 0.8 * 0.6f64.cos());
+    assert!(pet.clock().is_none(), "no clock before the first moment");
+    for _ in 0..3 {
+        let t = lab.moment();
+        pet.moment(&t.buffers()).unwrap();
+    }
+    let code: Vec<f32> = utterance(21).iter().map(|v| *v as f32).collect();
+    pet.hear(&code).unwrap();
+    pet.scold();
+    let clock = pet.clock().expect("the room's clock at the last moment");
+    assert!(clock > 0.0 && !pet.mind.things.is_empty() && !pet.mind.brain.held.is_empty() && pet.mind.heard.is_some());
+
+    pet.moved().unwrap();
+    assert!(pet.clock().is_none(), "the other room's clock begins with its first moment");
+    assert!(pet.mind.brain.held.is_empty() && pet.mind.things.is_empty(), "the map is emptied");
+    assert!(pet.mind.heard.is_none() && pet.mind.hand_at.is_none() && pet.mind.pointed.is_none());
+    assert!(pet.mind.scolded, "a sharp sound told ahead of the move waits for the first moment of the other room");
+    assert_eq!(pet.mind.repertoire.heard, 1, "what it heard stays in its repertoire");
+
+    // a moment of a room whose clock stands elsewhere is one moment after a move, and many
+    // moments of the room where the mind was told of no move
+    let other = Lab::new(2);
+    other.place(1.0, 1.0, 0.0);
+    for _ in 0..40 {
+        other.moment();
+    }
+    let t = other.moment();
+    assert_eq!(sensed(&t.buffers(), pet.clock()).unwrap().passed, 1);
+    assert!(sensed(&t.buffers(), Some(clock)).unwrap().passed > 30);
+    pet.moment(&t.buffers()).unwrap();
+    assert!(pet.mind.now.as_ref().unwrap().pay.fright.is_some(), "the sharp sound frightens in the other room");
+    assert!(pet.clock().unwrap() > clock);
+
+    // through the module
+    let m = mind_new(1);
+    // SAFETY: `m` is a handle of the module, and each buffer holds what its count says.
+    unsafe {
+        let t = lab.moment();
+        moment(m, &t);
+        mind_hear(m, code.as_ptr(), code.len());
+        assert!((*m).mind.heard.is_some() && (*m).clock().is_some());
+        mind_move(m);
+        assert!((*m).mind.heard.is_none() && (*m).clock().is_none());
+        moment(m, &t);
+        assert_eq!((*m).mind.moments, 2, "it lives on in the other room");
         mind_drop(m);
     }
 }
@@ -244,6 +502,8 @@ fn a_save_keeps_the_mind_and_its_draws() {
     let tape: Vec<f64> = (0..mind.recall.tape[0].len()).map(|k| if k % 7 == 0 { 1.0 } else { 0.0 }).collect();
     mind.recall.teach(1, &tape, 0.75, 4);
     mind.recall.call(2, spec().kind("ball"), 0.625);
+    // a fright four moments ago that stops the body for two more, and a sharp sound that waits
+    (mind.since_fright, mind.startled, mind.scolded) = (4, 2, true);
     let saved = mind.save().unwrap();
     let mut again = Mind::<PlaceholderBrain, Seeded>::load(&saved, HANDED).expect("the save loads");
     assert_eq!(again.seed, 11);
@@ -255,11 +515,13 @@ fn a_save_keeps_the_mind_and_its_draws() {
     assert_eq!(again.repertoire.word, mind.repertoire.word);
     assert_eq!(again.repertoire.heard, mind.repertoire.heard);
     assert_eq!((again.mood, again.trust), (0.4375, 0.8125));
+    assert_eq!((again.since_fright, again.startled, again.scolded), (4, 2, true), "the fright is kept");
     assert_eq!((&again.recall.tape, &again.recall.hold, &again.recall.paid), (&mind.recall.tape, &mind.recall.hold, &mind.recall.paid));
     assert_eq!(again.recall.name, mind.recall.name);
     assert_eq!((again.recall.tape[1].clone(), again.recall.hold[1], again.recall.paid[1]), (tape, 0.75, 4));
     assert!(again.recall.bound(1) && again.recall.named(2) == Some(spec().kind("ball")) && again.recall.named(1).is_none());
-    // what lasts a few moments is no part of a save: the ear, a word's window, the fright's wait
+    // what lasts a few moments apart from a fright is no part of a save: the ear, a word's
+    // window, what the hand showed
     assert!(mind.heard.is_some() && again.heard.is_none());
     assert!(mind.recall.window.is_some() && again.recall.window.is_none() && again.recall.wanted.is_none());
     assert!(again.pointed.is_none() && again.hand_at.is_none());
@@ -316,12 +578,44 @@ fn a_save_is_named_sections_a_later_mind_can_add_to() {
     assert_eq!(loaded.repertoire.keys, mind.repertoire.keys);
     assert_eq!(loaded.recall.hold, vec![0.0; mind.repertoire.codes.len()]);
 
-    // a heart out of its range, and a memory of another count of traces, are no save
-    for (name, bytes) in [("heart", [2.0f64.to_le_bytes(), 0.5f64.to_le_bytes()].concat()), ("heart", vec![0; 15]), ("recall", vec![0; 16])] {
+    assert_eq!((loaded.since_fright, loaded.startled, loaded.scolded), (LONG_SINCE, 0, false), "no fright behind it");
+
+    // a save of the earlier version, which holds no section of the fright, is read; a save of
+    // a version this mind does not know is none
+    assert_eq!((EARLIEST, VERSION), (1, 2));
+    let mut early = older.to_bytes();
+    assert_eq!(early[MAGIC.len()], VERSION);
+    early[MAGIC.len()] = EARLIEST;
+    let loaded = Mind::<PlaceholderBrain, Seeded>::load(&early, HANDED).expect("a save of the earlier version loads");
+    assert_eq!(loaded.repertoire.codes, mind.repertoire.codes);
+    assert_eq!((loaded.since_fright, loaded.startled, loaded.scolded), (LONG_SINCE, 0, false));
+    for version in [0, VERSION + 1] {
+        let mut other = saved.clone();
+        other[MAGIC.len()] = version;
+        assert!(Sections::from_bytes(&other).is_none(), "a save of the version {version}");
+    }
+
+    // a heart out of its range, a memory of another count of traces and a fright that cannot
+    // be one are no save
+    let fright = |since: i64, startled: i64, scolded: u8| [&since.to_le_bytes()[..], &startled.to_le_bytes()[..], &[scolded]].concat();
+    for (name, bytes) in [
+        ("heart", [2.0f64.to_le_bytes(), 0.5f64.to_le_bytes()].concat()),
+        ("heart", vec![0; 15]),
+        ("recall", vec![0; 16]),
+        ("fright", vec![0; 16]),
+        ("fright", vec![0; 18]),
+        ("fright", fright(-1, 0, 0)),
+        ("fright", fright(3, -1, 0)),
+        ("fright", fright(3, 2, 2)),
+    ] {
         let mut wrong = sections.clone();
         wrong.put(name, bytes);
         assert!(Mind::<PlaceholderBrain, Seeded>::load(&wrong.to_bytes(), HANDED).is_none(), "a section {name} that cannot be read");
     }
+    let mut right = sections.clone();
+    right.put("fright", fright(3, 2, 1));
+    let loaded = Mind::<PlaceholderBrain, Seeded>::load(&right.to_bytes(), HANDED).expect("a fright that can be one");
+    assert_eq!((loaded.since_fright, loaded.startled, loaded.scolded), (3, 2, true));
 
     // no brain, no mind; and a section cut short is no section
     let mut none = Sections::new();
@@ -332,4 +626,223 @@ fn a_save_is_named_sections_a_later_mind_can_add_to() {
     assert!(Mind::<PlaceholderBrain, Seeded>::load(&torn.to_bytes(), HANDED).is_none());
     assert!(Sections::from_bytes(&saved[..saved.len() - 1]).is_none());
     assert!(Sections::from_bytes(b"MOCHI-MIND\x09").is_none(), "another layout of the head");
+}
+
+#[test]
+fn what_a_mochi_is_born_with_is_told_and_kept() {
+    let s = spec();
+    let m = mind_new(4);
+    let lab = Lab::new(4);
+    lab.place(1.5, 1.2, 0.0);
+    // SAFETY: `m` and `again` are handles of the module, and each buffer holds what its count says.
+    unsafe {
+        let born = Traits::born(4);
+        assert_eq!((*m).mind.traits, born, "a newborn has the traits of its seed");
+        assert_eq!((*m).mind.taste, born.by_kind());
+        assert_eq!((*m).mind.repertoire.take, s.repertoire.take * born.keen, "the chance of a word, times `keen`");
+
+        // the view tells the traits at the first moment and at every fiftieth after it
+        for n in 0..2 * BORN_EVERY + 1 {
+            let (_, view) = lived(m, &lab);
+            match view.get("born") {
+                Some(told) => {
+                    assert_eq!(n % BORN_EVERY, 0, "the traits are told at moment {n}");
+                    assert_eq!(told, &born.told(), "the traits as the view tells them");
+                    assert_eq!(told["jumpy"].as_f64(), Some(born.jumpy));
+                    assert_eq!(told["taste"]["ball"].as_f64(), Some(born.taste[0]));
+                    assert_eq!(told["taste"].as_object().map(|taste| taste.len()), Some(born.taste.len()));
+                }
+                None => assert_ne!(n % BORN_EVERY, 0, "no traits told at moment {n}"),
+            }
+        }
+
+        // a save keeps the traits, and the loaded mind has the stored ones: no draw is made
+        // from its seed
+        let other = Traits::born(99);
+        assert_ne!(other, born);
+        (*m).mind.traits = other.clone();
+        let saved = taken(mind_save(m));
+        let sections = Sections::from_bytes(&saved).expect("a save is sections");
+        let kept: Vec<f64> =
+            sections.get("traits").expect("the traits of a save").chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect();
+        assert_eq!(kept, other.numbers(), "six traits in the order of the table, then the taste");
+        let again = mind_load(saved.as_ptr(), saved.len());
+        assert!(!again.is_null());
+        assert_eq!(((*again).mind.seed, &(*again).mind.traits), (4, &other), "the traits of the save, not those of the seed");
+        assert_eq!((*again).mind.taste, other.by_kind());
+        assert_eq!((*again).mind.repertoire.take, s.repertoire.take * other.keen);
+        assert_eq!((*again).mind.trust, (*m).mind.trust, "the trust of the save, not the one a life begins at");
+        // a loaded mind tells its traits at its first moment
+        let (_, view) = lived(again, &lab);
+        assert_eq!(view.get("born"), Some(&other.told()));
+        let (_, view) = lived(again, &lab);
+        assert!(view.get("born").is_none());
+        mind_drop(again);
+
+        // a save with no traits, as a mind wrote it that knew of none: the standard Mochi
+        let mut plain = Sections::new();
+        for name in sections.names() {
+            if name != "traits" {
+                plain.put(name, sections.get(name).unwrap().to_vec());
+            }
+        }
+        for version in [EARLIEST, VERSION] {
+            let mut bytes = plain.to_bytes();
+            bytes[MAGIC.len()] = version;
+            let again = mind_load(bytes.as_ptr(), bytes.len());
+            assert!(!again.is_null(), "a save of the version {version} with no traits loads");
+            assert_eq!(((*again).mind.seed, &(*again).mind.traits), (4, &Traits::standard()), "no traits are drawn for it");
+            assert_eq!((*again).mind.repertoire.take, s.repertoire.take);
+            mind_drop(again);
+        }
+
+        // traits that cannot be read are no save
+        let numbers = |values: &[f64]| -> Vec<u8> { values.iter().flat_map(|v| v.to_le_bytes()).collect() };
+        let mut not_a_number = other.numbers();
+        not_a_number[3] = f64::NAN;
+        for (bytes, what) in [
+            (numbers(&other.numbers()[1..]), "one number too few"),
+            (numbers(&[other.numbers(), vec![1.0]].concat()), "one number too many"),
+            (numbers(&other.numbers())[..5].to_vec(), "no whole numbers"),
+            (numbers(&not_a_number), "a trait that is no number"),
+            (Vec::new(), "no numbers"),
+        ] {
+            let mut wrong = sections.clone();
+            wrong.put("traits", bytes);
+            let bytes = wrong.to_bytes();
+            assert!(mind_load(bytes.as_ptr(), bytes.len()).is_null(), "traits of {what}");
+        }
+        mind_drop(m);
+    }
+}
+
+#[test]
+fn a_rest_teaches_through_the_consolidation() {
+    // a mind sets the recall consolidation of the brain it takes to its gene, which is the
+    // contract's 0 at birth
+    let mut brain = EchoBrain::new(true);
+    brain.consolidation = Some(2.0);
+    let mut pet = Pet::born(brain, 5).unwrap();
+    assert_eq!((spec().consolidation, spec().rest_every), (0.0, 0), "the contract's sleep");
+    assert_eq!(pet.mind.brain.consolidation, Some(0.0), "the brain's own consolidation, set to the gene");
+    // a brain with no recall memory is set nothing
+    assert_eq!(Pet::born(EchoBrain::new(true), 5).unwrap().mind.brain.consolidation, None);
+
+    // a body asleep: the room tells that it fell asleep, then its body row tells that it sleeps
+    let lab = Lab::new(1);
+    let awake = lab.moment();
+    let slept = EVENT_NAMES.iter().position(|name| *name == "slept").expect("the room tells of a sleep") as f32;
+    let mut falling = Taken { senses: awake.senses.clone(), seen: Vec::new(), lit: awake.lit.clone(), events: vec![slept, 0.0, 0.0] };
+    falling.senses[AT_BODY + 5] = 1.0;
+    let asleep = Taken { senses: falling.senses.clone(), seen: Vec::new(), lit: awake.lit.clone(), events: Vec::new() };
+    // the moments of a sleep of `moments` moments that are rests
+    let rests = |pet: &mut Pet<EchoBrain>, moments: i64| -> Vec<i64> {
+        pet.moment(&awake.buffers()).unwrap();
+        assert_eq!(pet.mind.asleep_for, 0, "awake");
+        let mut out = Vec::new();
+        for n in 1..=moments {
+            pet.moment(&if n == 1 { falling.buffers() } else { asleep.buffers() }).unwrap();
+            assert_eq!(pet.mind.asleep_for, n, "moments asleep");
+            let rest = pet.mind.now.as_ref().expect("the moment").rest;
+            assert_eq!(pet.mind.view.resting, rest);
+            if rest {
+                out.push(n);
+            }
+        }
+        out
+    };
+
+    // at a consolidation of 0 a sleep holds no rest, whatever `rest_every` says
+    pet.genes(r#"{"rest_every": 3}"#).unwrap();
+    assert_eq!((pet.mind.gene.consolidation, pet.mind.brain.consolidation), (Some(0.0), Some(0.0)));
+    assert_eq!(rests(&mut pet, 8), Vec::<i64>::new());
+    // at a positive one the brain is set to it, and one moment in `rest_every` is a rest
+    pet.genes(r#"{"consolidation": 1.5}"#).unwrap();
+    assert_eq!(pet.mind.brain.consolidation, Some(1.5), "genes set through the module set the brain as a mind made with them does");
+    assert_eq!(rests(&mut pet, 8), [1, 4, 7]);
+    // with the gene at none the brain's own stays, and a sleep rests as `rest_every` says
+    pet.genes(r#"{"consolidation": null}"#).unwrap();
+    assert_eq!((pet.mind.gene.consolidation, pet.mind.brain.consolidation), (None, Some(1.5)));
+    assert_eq!(rests(&mut pet, 5), [1, 4]);
+    // with `rest_every` at 0 no moment is a rest, and at 1 none is either: the reference
+    // counts the moments asleep from 1 and takes the first of every `rest_every`
+    pet.genes(r#"{"rest_every": 0}"#).unwrap();
+    assert_eq!(rests(&mut pet, 5), Vec::<i64>::new());
+    pet.genes(r#"{"rest_every": 1}"#).unwrap();
+    assert_eq!(rests(&mut pet, 5), Vec::<i64>::new());
+    pet.genes(r#"{"rest_every": 2}"#).unwrap();
+    assert_eq!(rests(&mut pet, 5), [1, 3, 5]);
+    // a brain with no recall memory rests where the gene is positive or none
+    let mut bare = Pet::born(EchoBrain::new(true), 5).unwrap();
+    bare.genes(r#"{"rest_every": 2}"#).unwrap();
+    assert_eq!(rests(&mut bare, 4), Vec::<i64>::new());
+    bare.genes(r#"{"consolidation": 0.5}"#).unwrap();
+    assert_eq!((bare.mind.brain.consolidation, rests(&mut bare, 4)), (None, vec![1, 3]));
+}
+
+#[test]
+fn a_trait_moves_the_trust_by_the_whole_gap_at_most() {
+    // What a stroke, a treat and a calm hand add to the trust is the contract's share of the gap
+    // to 1 times `warm`, and what a fright and a hit take is the contract's share of the trust
+    // times `touchy`: a whole share at most, however large the trait.
+    let s = spec();
+    let lab = Lab::new(1);
+    let quiet = lab.moment();
+    let hand = s.kind("hand");
+    let event = |name: &str| EVENT_NAMES.iter().position(|n| *n == name).expect("an event of the room") as f32;
+    // a moment with the hand a hand's breadth from the body and the events named
+    let moment = |events: &[&str]| -> Taken {
+        let mut seen = vec![0.0f32; SEEN_FLOATS];
+        seen[SEEN_KIND] = hand as f32;
+        seen[SEEN_X] = quiet.senses[AT_PLACE] + 0.1;
+        seen[SEEN_Z] = quiet.senses[AT_PLACE + 2];
+        Taken {
+            senses: quiet.senses.clone(),
+            seen,
+            lit: quiet.lit.clone(),
+            events: events.iter().flat_map(|name| [event(name), 0.0, 0.0]).collect(),
+        }
+    };
+    let pet = |warm: f64, touchy: f64| -> Pet<EchoBrain> {
+        let mut pet = Pet::born(EchoBrain::new(true), 5).unwrap();
+        pet.mind.traits = Traits::standard();
+        (pet.mind.traits.warm, pet.mind.traits.touchy) = (warm, touchy);
+        pet.mind.trust = 0.25;
+        pet
+    };
+    for (warm, touchy) in [(1.0, 1.0), (1.5, 0.75), (0.5, 1.25), (1e6, 1e6)] {
+        let whole = warm > 1e3;
+        let gain = |share: f64, trust: f64| trust + (share * warm).min(1.0) * (1.0 - trust);
+        let loss = |share: f64, trust: f64| trust - (share * touchy).min(1.0) * trust;
+
+        let mut stroked = pet(warm, touchy);
+        stroked.moment(&moment(&["stroke"]).buffers()).unwrap();
+        assert_eq!(stroked.mind.trust, gain(s.trust.stroke, 0.25), "a stroke at a `warm` of {warm}");
+        assert_eq!(stroked.mind.trust == 1.0, whole);
+
+        let mut treated = pet(warm, touchy);
+        treated.moment(&moment(&["treat"]).buffers()).unwrap();
+        assert_eq!(treated.mind.trust, gain(s.trust.treat, 0.25), "a treat at a `warm` of {warm}");
+        assert_eq!(treated.mind.trust == 1.0, whole);
+
+        // a hand that stays where it was a moment ago is calm company
+        let mut kept = pet(warm, touchy);
+        kept.moment(&moment(&[]).buffers()).unwrap();
+        assert_eq!(kept.mind.trust, 0.25, "a hand seen for the first time moves no trust");
+        kept.moment(&moment(&[]).buffers()).unwrap();
+        assert_eq!(kept.mind.trust, gain(s.trust.company, 0.25), "a calm hand at a `warm` of {warm}");
+        assert_eq!(kept.mind.trust == 1.0, whole);
+
+        let mut hit = pet(warm, touchy);
+        hit.moment(&moment(&["hit"]).buffers()).unwrap();
+        assert_eq!(hit.mind.trust, loss(s.trust.hurt, 0.25), "a hit with the hand close at a `touchy` of {touchy}");
+        assert_eq!(hit.mind.trust == 0.0, whole);
+
+        let mut frightened = pet(warm, touchy);
+        frightened.scold();
+        frightened.moment(&moment(&[]).buffers()).unwrap();
+        assert!(frightened.mind.now.as_ref().unwrap().pay.fright.is_some());
+        assert_eq!(frightened.mind.trust, loss(s.trust.fright, 0.25), "a fright at a `touchy` of {touchy}");
+        assert_eq!(frightened.mind.trust == 0.0, whole);
+    }
 }

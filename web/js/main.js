@@ -16,7 +16,7 @@ import { loadVoice } from './voice-wasm.js';
 import { Sound, Ear } from './audio.js';
 import { lookFromSeed, freshSeed } from './look.js';
 import * as storage from './storage.js';
-import { STOCK_COLOUR, EAR_CODE, kindName } from './contract.js';
+import { STOCK_COLOUR, EAR_CODE, LOUD, kindName } from './contract.js';
 import { kindThumb } from './thumbs.js';
 import { $, pressTreat, flyTreat, buildToyBox, showTrouble } from './ui.js';
 
@@ -87,7 +87,7 @@ sim.onScene(scene => {
 sim.onMind(mind => {
   view.pushMind(mind);
   showThought(mind);
-  if (mind.said && hooks.voice) hooks.voice(mind.said.code, mind.said.source);
+  if (mind.said && hooks.voice) hooks.voice(mind.said.code, mind.said.what);
   const label = $('bridge-label');                 // under ?bridge=1 a label names who moves the body
   if (BRIDGE && mind.leader && label.dataset.leader !== mind.leader) {
     label.dataset.leader = mind.leader; label.hidden = false;
@@ -225,9 +225,28 @@ input.onToyRemoved = () => sound.pop(false);
 // the microphone: every utterance ends in a `heard` message. Its icon is the whole of it: off, live,
 // or none to be had (no microphone, no leave to use it, or no ear on this page).
 
-function heard(code) {
-  if (!code || code.length !== EAR_CODE) return;
-  sim.send({ heard: { code: Array.from(code) } });
+function heard(code, loud = false) {
+  if (!code || code.length !== EAR_CODE) { if (loud) sim.send({ heard: { loud: true } }); return; }
+  sim.send({ heard: { code: Array.from(code), loud } });
+}
+// A shout: an utterance at LOUD times the usual level of the voices heard, or more. An utterance's
+// level is that of its louder frames (20 ms each, the ninth of ten by loudness), so the quiet at
+// its ends does not count. The usual level is the middle one of the last 24, known from the third on.
+const levels = [];
+function shout(pcm, sampleRate) {
+  const frame = Math.max(1, Math.round(sampleRate * 0.02)), frames = [];
+  for (let at = 0; at + frame <= pcm.length; at += frame) {
+    let sum = 0;
+    for (let i = at; i < at + frame; i++) sum += pcm[i] * pcm[i];
+    frames.push(Math.sqrt(sum / frame));
+  }
+  if (!frames.length) return false;
+  frames.sort((a, b) => a - b);
+  const level = frames[Math.min(frames.length - 1, Math.floor(frames.length * 0.9))];
+  const sorted = [...levels].sort((a, b) => a - b), usual = sorted.length >= 3 ? sorted[sorted.length >> 1] : null;
+  levels.push(level);
+  if (levels.length > 24) levels.shift();
+  return usual != null && usual > 0 && level >= LOUD * usual;
 }
 function micState(state) {
   mic.dataset.state = state;
@@ -236,7 +255,8 @@ function micState(state) {
 }
 hooks.onUtterance = async (pcm, sampleRate) => {
   mic.classList.remove('heard'); void mic.offsetWidth; mic.classList.add('heard');
-  if (hooks.utteranceCode) heard(await hooks.utteranceCode(pcm, sampleRate));
+  const loud = shout(pcm, sampleRate);
+  if (hooks.utteranceCode) heard(await hooks.utteranceCode(pcm, sampleRate), loud); else if (loud) heard(null, true);
 };
 ear.onUtterance = (pcm, sampleRate) => hooks.onUtterance && hooks.onUtterance(pcm, sampleRate);
 ear.onLevel = level => mic.style.setProperty('--level', String(Math.min(1, level * 9)));

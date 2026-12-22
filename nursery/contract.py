@@ -171,6 +171,57 @@ def rays_tuned(rays: np.ndarray) -> np.ndarray:
     return np.concatenate([along(v, 3) for v in rays])
 
 
+TRAITS = {name: rule for name, rule in SPEC["mind"]["traits"].items() if name not in ("about", "draw")}
+TASTED = [KIND[name] for name in TRAITS["taste"]["kinds"]]     # the kinds a taste is drawn for
+
+
+def standard() -> dict:
+    """The traits of the Mochi the nursery schools: every factor at 1."""
+    return {name: ([1.0] * len(TASTED) if name == "taste" else 0.0 if name == "sunny" else 1.0)
+            for name in TRAITS}
+
+
+_BITS = (1 << 64) - 1
+
+
+def _mix(z: int) -> int:
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _BITS
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _BITS
+    return z ^ (z >> 31)
+
+
+class Seeded:
+    """The generator of the born traits (spec `mind.traits.draw`): splitmix64 on a stream of a
+    seed. Whole numbers only, so every implementation of the rule draws the same numbers."""
+
+    def __init__(self, seed: int, stream: int) -> None:
+        begun = _mix((int(seed) ^ 0x9E3779B97F4A7C15) & _BITS)
+        self.state = _mix((begun + int(stream) * 0xD1B54A32D192ED03) & _BITS)
+
+    def uniform(self) -> float:
+        self.state = (self.state + 0x9E3779B97F4A7C15) & _BITS
+        return (_mix(self.state) >> 11) / float(1 << 53)
+
+
+def born(seed: int) -> dict:
+    """The traits a Mochi of this seed is born with (spec `mind.traits`): a factor drawn evenly
+    on the logarithm between its bounds, `sunny` evenly between its bounds, a taste for each
+    kind of toy. The draw is the spec's (`mind.traits.draw`): one number a trait in the order
+    of the table, then one a kind of toy."""
+    chance = Seeded(seed, int(SPEC["mind"]["traits"]["draw"]["stream"]))
+    out = {}
+    for name, rule in TRAITS.items():
+        low, high = float(rule["low"]), float(rule["high"])
+        if name == "sunny":
+            out[name] = low + chance.uniform() * (high - low)
+        elif name == "taste":
+            out[name] = [float(np.exp(np.log(low) + chance.uniform() * (np.log(high) - np.log(low))))
+                         for _ in TASTED]
+        else:
+            out[name] = float(np.exp(np.log(low) + chance.uniform() * (np.log(high) - np.log(low))))
+    return out
+
+
 def made_up(rng: np.random.Generator, bands: int = 13, frames: int = 24) -> np.ndarray:
     """A made-up sound: a smooth pattern of `bands` bands over `frames` frames."""
     rough = rng.normal(size=(6, bands))

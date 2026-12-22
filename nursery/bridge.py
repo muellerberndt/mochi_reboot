@@ -21,7 +21,7 @@ The requests, all JSON:
     POST /bridge/init     {seed}: the stream begins afresh (`brain.reset()`, a new mind)
     POST /bridge/moment   {n, senses, things, seen, lit, count, events}, the room's four buffers
                           as lists; gives {n, answers, head, curiosity, view, ms}
-    POST /bridge/hear     {code}: an utterance's 208 values, for the ear
+    POST /bridge/hear     {code, loud}: an utterance's 208 values, for the ear; loud for a sharp sound
     POST /bridge/save     writes the brain to `--save`; gives {ok, saved}
 
 One lock guards the brain: one moment at a time, and a `hear` or a save between two moments.
@@ -87,7 +87,7 @@ import traceback
 import numpy as np
 
 from contract import (BODY, CELLS, EAR, FLOOR, MOMENT, NEEDS, PLANE, READINGS, SENSES, SINCE,
-                      SINCE_CENTRES, bells, sounded, wrap)
+                      SINCE_CENTRES, TRAITS, bells, born, sounded, wrap)
 from flat import Sensed
 from mind import Mind
 from mother import Mother
@@ -287,9 +287,10 @@ class Bridge:
 
     def __init__(self, brain, mode: str = "free", genes: dict | None = None,
                  seed: int | None = None, save: str | None = None,
-                 mother: dict | None = None) -> None:
+                 mother: dict | None = None, traits: bool = True) -> None:
         """`mother`: the mother's settings where she moves the body, None where the brain
-        does."""
+        does. `traits`: each mind is born with the traits of its seed (`contract.born`);
+        without them it is the Mochi the nursery schools."""
         if mode not in MODES:
             raise ValueError(f"no mode {mode!r}")
         if mother is not None and mode != "free":
@@ -297,6 +298,7 @@ class Bridge:
         self.brain, self.mode, self.genes, self.seed = brain, mode, dict(genes or {}), seed
         self.led = None if mother is None else dict(mother)
         self.leader = "brain" if mother is None else "mother"
+        self.traits = bool(traits)
         self.path = None
         if save:        # as `Brain.save` names its file
             path = pathlib.Path(save)
@@ -315,11 +317,12 @@ class Bridge:
             self.brain.reset()
             self.room = PageRoom()
             seed = int(seed) if self.seed is None else self.seed
-            self.mind = Mind(self.brain, self.room, seed=seed, **self.genes)
+            self.mind = Mind(self.brain, self.room, seed=seed,
+                             traits=born(seed) if self.traits else None, **self.genes)
             self.mind.move(self.room)
             self.mother = None if self.led is None else Mother(seed, **self.led)
             self.usual, self.moments, self.spent, self.worked = 0.0, 0, 0.0, 0.0
-        return {"ok": True, "mode": self.mode, "leader": self.leader}
+        return {"ok": True, "mode": self.mode, "leader": self.leader, "traits": self.mind.trait}
 
     def ping(self) -> dict:
         return {"ok": True, "mode": self.mode, "leader": self.leader, "moments": self.moments}
@@ -344,6 +347,9 @@ class Bridge:
                 np.max(self.brain.surprise.moment))
             self.usual += USUAL * (told - self.usual)
             view = page_view(mind, sensed.lit, [round(told, 4), round(self.usual, 4)], mother)
+            if self.moments % 50 == 0:      # what it was born with, told every fiftieth moment
+                view["born"] = {**{name: value for name, value in mind.trait.items() if name != "taste"},
+                                "taste": dict(zip(TRAITS["taste"]["kinds"], mind.trait["taste"]))}
             took = time.perf_counter() - began
             self.moments += 1
             self.spent += took
@@ -357,6 +363,11 @@ class Bridge:
 
     def hear(self, m: dict) -> dict:
         """An utterance reaches the ear, as the ear of the page codes it."""
+        loud = bool(m.get("loud"))
+        if loud and m.get("code") is None:      # a sharp sound that is no utterance
+            with self.lock:
+                self.mind.scold()
+            return {"ok": True, "word": False}
         try:
             code = np.asarray(m.get("code"), dtype=float).reshape(-1)
         except (TypeError, ValueError) as error:
@@ -365,6 +376,8 @@ class Bridge:
             raise Refused(f"an utterance's code holds {EAR.width} numbers")
         with self.lock:
             word = bool(self.mind.hear(code))
+            if loud:
+                self.mind.scold()
         return {"ok": True, "word": word}
 
     def save(self, m: dict | None = None) -> dict:

@@ -38,13 +38,27 @@ mother). A scene places the body and the things, sets the needs, and counts an e
               word it never heard is said: does it come to the hand, at a trust of 0.9 and at
               a trust of 0.1? The control says no word.
   shy         lonely, and the hand comes toward it at 0.3 m a second: does the hand get to
-              touch it, at a trust of 0.1 and at a trust of 0.9?
+              touch it within 45 moments, at a trust of 0.1 and at a trust of 0.9? A body
+              that stays is reached in that time; a hand that follows for longer corners a
+              shy one against a wall, which is no part of this count.
+  stopped     food in view 1.8 m ahead, and a word said on its way to it: a word that holds
+              a stop bound deep (hold 0.9), bound by one shout (the hold of one binding),
+              a word it never heard, and no word. Hungry, fed, and fed with little
+              trust. The metres moved in the 2.4 s after the word and the share of
+              those moments its drive stayed.
   tamed       it begins at a trust of 0.1 and lonely, and the hand rests 1 m before it: the
               trust it reaches, and the moment it first comes to the hand. The control holds
               its trust at 0.1.
   moods       held at a mood of 0.9 and at a mood of 0.15 in the same room: hops, calls and
               metres walked.
   day         a stretch of ordinary life: meals, sleep, play, pay.
+  ways        how this brain lives when nobody visits: the same four rooms for every brain (a
+              bowl kept full, a bed, six toys), each lived twice with other chance and with
+              no learning. Each life gives its way as a list of numbers: the share of moments
+              at each kind of toy, in each of twelve parts of the floor and lying, the share
+              of each answer, the metres walked, and how often it ate, hopped, took a thing,
+              let it go, rang, pressed and spoke. `ways.py` reads the files of several brains
+              and tells how far their ways lie apart.
 
 `--mother` lets the mother's answers move the body in every scene: her own counts, which a
 brain taught from her rows can reach and no more.
@@ -58,7 +72,7 @@ import time
 import numpy as np
 from cadence import Brain
 
-from contract import FLOOR, KIND, KINDS, SLOT, SLOTS, adapted, keyed, look_rows
+from contract import ANSWER, FLOOR, KIND, KINDS, SLOT, SLOTS, SPEC, adapted, keyed, look_rows
 from flat import Flat
 from keeper import RESTING, Keeper, Trainer, Words
 from mind import Mind
@@ -529,7 +543,7 @@ def called(path, trust: float, word: bool, trials: int, moments: int = 90):
     return {"came": came, "trials": trials, "nearest": nearest}
 
 
-def shy(path, trust: float, trials: int, moments: int = 100):
+def shy(path, trust: float, trials: int, moments: int = 45):
     brain, mind = fresh(path, 0)
     touched, least = 0, []
     for k in range(trials):
@@ -557,6 +571,50 @@ def shy(path, trust: float, trials: int, moments: int = 100):
         touched += nearest[0] < 0.35
         least.append(round(nearest[0], 2))
     return {"touched": touched, "trials": trials, "nearest": least}
+
+
+def stopped(path, trials: int, moments: int = BIN * BINS):
+    rest = np.zeros((BINS, sum(SLOTS)))
+    rest[:, STARTS + RESTING] = 1.0
+    cases = {"hungry": (0.8, 0.9), "fed": (0.3, 0.9), "fed_wary": (0.3, 0.1)}
+    words = {"deep": 0.9, "once": SPEC["mind"]["recall"]["gain"], "never": None, "none": None}
+    out = {}
+    for case, (hunger, trust) in cases.items():
+        out[case] = {}
+        for how, hold in words.items():
+            brain, mind = fresh(path, 0)
+            said = Words(1500)
+            stop, never = len(KINDS), len(KINDS) + 1
+            rng = np.random.default_rng(1500)
+            metres, stayed, trace = [], 0, None
+            for k in range(trials):
+                room = scene(1500 + k, hunger=hunger)
+                place = face(room, rng, 1.8)
+                room.add("bowl", place)
+                room.add("food", place)
+                mind.move(room)
+                mind.gene["heart"] = False
+                mind.trust, mind.mood = trust, 0.5
+                if hold is not None and trace is None:
+                    trace = lay_word(mind, said, stop)
+                live(mind, room, 6)             # on its way to the food
+                if how != "none":
+                    if hold is not None:        # the hold is the same at every asking
+                        mind.recall.teach(trace, rest, hold, 20)
+                    mind.hear(said.take(stop if hold is not None else never))
+                    mind.recall.wanted = None   # the hand is not in the room: nothing to come to
+                at, way, stay = room.at.copy(), [0.0], [0]
+
+                def each(_):
+                    way[0] += float(np.linalg.norm(room.at - at))
+                    at[:] = room.at
+                    stay[0] += int(mind.view["answers"][SLOT["drive"]]) == ANSWER["drive"]["stay"]
+
+                live(mind, room, moments, each=each)
+                metres.append(round(way[0], 2))
+                stayed += stay[0]
+            out[case][how] = {"metres": metres, "stay": round(stayed / (trials * moments), 2)}
+    return out
 
 
 def tamed(path, held: bool, moments: int = 600):
@@ -647,6 +705,74 @@ def day(path, moments=3000):
             "as_the_mother": [round(float(v), 3) for v in tally["agree"] / n]}
 
 
+WAY_TOYS = ("ball", "block", "box", "bell", "mouse", "lamp")
+WAY_DEEDS = ("ate", "hopped", "took", "dropped", "rang", "pressed")
+WAY_PARTS = (4, 3)      # the floor in twelve parts
+
+
+def way_names() -> list:
+    names = [f"at the {kind}" for kind in WAY_TOYS]
+    names += [f"in part {i + 1} of row {j + 1}" for j in range(WAY_PARTS[1]) for i in range(WAY_PARTS[0])]
+    names += ["lying", "metres in a thousand moments"]
+    names += [f"{slot}: {answer}" for slot in SLOT for answer in ANSWER[slot]]
+    names += [f"{deed} in a thousand moments" for deed in WAY_DEEDS + ("spoke",)]
+    return names
+
+
+def ways(path, rooms=4, moments=2500, draws=2):
+    """The ways of a brain: `rooms` rooms that are the same for every brain, each lived `draws`
+    times with other chance in the brain's choices, and with no learning. Two brains differ
+    in their ways where the numbers of one room lie further apart between them than between
+    two draws of one brain."""
+    mode, MODE[0] = MODE[0], "free"
+    lives = []
+    try:
+        for k in range(rooms):
+            for draw in range(draws):
+                brain, mind = fresh(path, k)
+                brain.rng = np.random.default_rng((draw, 71))
+                brain.basal_ganglia.rng = np.random.default_rng((draw, 72))
+                room = scene(900 + k)
+                room.furnish(0)
+                for kind in WAY_TOYS:
+                    room.add(kind, hue=room.rng.uniform(0.0, 2.0 * np.pi) if kind in ("ball", "block") else None)
+                mind.move(room)
+                keeper = quiet_keeper(room, mind, 900 + k)
+                at, parts = np.zeros(len(WAY_TOYS)), np.zeros(WAY_PARTS)
+                answers = [np.zeros(width) for width in SLOTS]
+                tally = {"lying": 0, "spoke": 0, "path": 0.0, "last": room.at.copy(), "n": 0}
+
+                def each(sensed):
+                    keeper.moment(sensed)
+                    for i, kind in enumerate(WAY_TOYS):
+                        at[i] += any(t.touching or t.held for t in room.of_kind(kind))
+                    cell = np.minimum((room.at / np.asarray(FLOOR) * WAY_PARTS).astype(int),
+                                      np.asarray(WAY_PARTS) - 1)
+                    parts[cell[0], cell[1]] += 1
+                    for slot, answer in enumerate(mind.view["answers"]):
+                        answers[slot][int(answer)] += 1
+                    tally["lying"] += int(sensed.body[5] > 0.5)
+                    tally["spoke"] += int(mind.said is not None)
+                    tally["path"] += float(np.linalg.norm(room.at - tally["last"]))
+                    tally["last"] = room.at.copy()
+                    tally["n"] += 1
+
+                _, events = live(mind, room, moments, each=each)
+                n = max(1, tally["n"])
+                done = {deed: 0 for deed in WAY_DEEDS}
+                for event in events:
+                    if event["e"] in done:
+                        done[event["e"]] += 1
+                way = list(at / n) + list(parts.T.ravel() / n)
+                way += [tally["lying"] / n, 1000.0 * tally["path"] / n]
+                way += [float(v) for slot in answers for v in slot / n]
+                way += [1000.0 * done[deed] / n for deed in WAY_DEEDS] + [1000.0 * tally["spoke"] / n]
+                lives.append({"room": k, "draw": draw, "way": [round(float(v), 5) for v in way]})
+    finally:
+        MODE[0] = mode
+    return {"names": way_names(), "moments": moments, "lives": lives}
+
+
 TESTS = {
     "eats": lambda p, n: eats(p, n),
     "fed": lambda p, n: eats(p, n, hunger=0.05, moments=200),
@@ -671,9 +797,11 @@ TESTS = {
                             "trust_0.1": called(p, 0.1, True, n),
                             "no_word": called(p, 0.9, False, n)},
     "shy": lambda p, n: {"trust_0.1": shy(p, 0.1, n), "trust_0.9": shy(p, 0.9, n)},
+    "stopped": lambda p, n: stopped(p, n),
     "tamed": lambda p, n: {"lived": tamed(p, False), "trust_held": tamed(p, True)},
     "moods": lambda p, n: {"mood_0.9": moods(p, 0.9), "mood_0.15": moods(p, 0.15)},
     "day": lambda p, n: day(p),
+    "ways": lambda p, n: ways(p),
 }
 
 if __name__ == "__main__":

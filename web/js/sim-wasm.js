@@ -85,7 +85,7 @@ const FIRST_ROOM = { difficulty: 0.3 };
 //                    {type: 'saved', id, room}        the room description, a text
 //                    {type: 'stats', ...}             once a second: steps, moments offered, moments the mind missed
 //   page -> mind     {type: 'init', url, names, seed, brain, newborn}  with the other MessagePort
-//                    {type: 'heard', code}            a Float32Array of 208 values
+//                    {type: 'heard', code, loud}      a Float32Array of 208 values; loud for a sharp sound (then code may be null)
 //                    {type: 'save', id} {type: 'stop'}
 //   mind -> page     {type: 'ready'} or {type: 'failed', reason}
 //                    {type: 'mind', bytes}            the mind view JSON as UTF-8, after every moment
@@ -221,8 +221,12 @@ export function create(emit) {
     // an utterance is the mind's to hear; the room is told that a voice was heard
     if (message.heard && Array.isArray(message.heard.code) && message.heard.code.length === EAR_CODE) {
       const code = Float32Array.from(message.heard.code);
-      mind.postMessage({ type: 'heard', code }, [code.buffer]);
+      mind.postMessage({ type: 'heard', code, loud: !!message.heard.loud }, [code.buffer]);
       return ask(world, { type: 'player', line: playerLine({ heard: {} }) });
+    }
+    if (message.heard && message.heard.loud) {       // a sharp sound that is no utterance
+      mind.postMessage({ type: 'heard', code: null, loud: true });
+      return Promise.resolve(null);
     }
     return ask(world, { type: 'player', line: playerLine(message) });
   }

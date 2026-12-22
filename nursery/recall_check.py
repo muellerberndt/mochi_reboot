@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from contract import EAR, SLOT, SLOTS, adapted
+from contract import EAR, KIND, SLOT, SLOTS, adapted
 from keeper import Words
 from recall import BIN, BINS, RESTING, STARTS, Recall
 from repertoire import Repertoire
@@ -52,9 +52,9 @@ class Life:
         self.live(1, hop)
         self.live(1, body, events=["hopped"])
 
-    def hear(self, word: int) -> int:
+    def hear(self, word: int, shown: int | None = None) -> int:
         self.repertoire.hear(adapted(self.said.take(word)).reshape(-1))
-        self.recall.heard(None, ())
+        self.recall.heard(shown, ())
         return int(self.repertoire.last)
 
     def tape(self, k: int) -> str:
@@ -193,6 +193,67 @@ def main() -> int:
     life.live(37)
     life.recall.treat()
     row("a treat 3.7 s after the word", "nothing", life.tape(k), not life.recall.bound(k))
+
+    # a shouted word: the fright comes with the word and binds a stop
+    life = Life()
+    life.live(10, WALK)
+    k = life.hear(5)
+    life.recall.fright()
+    hold = float(life.recall.hold[k])
+    row("walking, a word shouted", "rest in six stretches; hold 0.60",
+        f"{life.tape(k)}; hold {hold:.2f}", life.recall.bound(k)
+        and life.tape(k) == ", ".join(["rest"] * 6) and abs(hold - 0.6) < 1e-9)
+    life.live(40)
+    life.hear(5)
+    shown = life.recall.shown()["acts"]
+    row("the word again, said calmly: what the sense shows at once", "a body at rest",
+        ", ".join(NAMES[s][a] for s, a in shown.items()),
+        [shown.get(s) for s in range(len(SLOTS))] == list(RESTING))
+    life.live(40)
+    faded = float(life.recall.hold[k])
+    row("it stayed, and neither a fright nor a treat came", "hold 0.60 times 0.85",
+        f"hold {faded:.3f}", abs(faded - 0.6 * 0.85) < 1e-9)
+    life.hear(5)
+    life.live(8, WALK)
+    life.recall.fright()
+    again = float(life.recall.hold[k])
+    row("the word again, and a fright 0.8 s after it", "hold 0.804",
+        f"hold {again:.3f}", abs(again - (0.51 + 0.6 * 0.49)) < 1e-9 and int(life.recall.paid[k]) == 2)
+
+    # a trick's word shouted: the tape moves toward the stop
+    life = Life()
+    life.live(10)
+    k = life.hear(6)
+    life.live(3)
+    life.hop()
+    life.live(3)
+    life.recall.treat()
+    life.live(40)
+    life.hear(6)
+    life.recall.fright()
+    once = life.tape(k)
+    life.live(40)
+    life.hear(6)
+    life.recall.fright()
+    row("a word that holds a hop, shouted twice", "the hop at 0.70 after one shout, rest after two",
+        f"{once.split(', ')[0]}; {life.tape(k).split(', ')[0]}",
+        once == ", ".join(["hop 0.70"] + ["rest"] * 5) and life.tape(k) == ", ".join(["rest"] * 6))
+
+    # a late fright, and the word of a thing
+    life = Life()
+    k = life.hear(7)
+    life.live(37)
+    life.recall.fright()
+    row("a fright 3.7 s after the word", "nothing", life.tape(k), not life.recall.bound(k))
+    life = Life()
+    for _ in range(3):
+        k = life.hear(8, shown=KIND["ball"])
+        life.live(40)
+    life.hear(8)
+    life.recall.fright()
+    row("the word of a ball, shouted", "no stop; it names the ball",
+        f"{life.tape(k)}; names kind {life.recall.named(k)}",
+        not life.recall.bound(k) and life.recall.named(k) == KIND["ball"])
 
     wide = [max(len(r[c]) for r in rows) for c in range(3)]
     for what, wanted, got, ok in rows:

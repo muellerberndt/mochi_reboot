@@ -11,6 +11,10 @@ trace, and the sense `recall` shows them while the word is on the ear.
                          paid window is taken as it was, a later one moves the tape toward it.
                          The binding's hold grows with every paid window and falls when the tape
                          was followed and nothing came; a word paid twelve times is kept for good.
+                         A fright within those moments binds a stop in the same way: the
+                         tape of a body at rest. A shouted word is a word and a fright in one,
+                         so shouting a word makes it a stop, which a word said calmly then
+                         shows for as long as its hold lasts.
   what it names          a tally a kind, moved at a hearing where the hand showed a thing of
                          it, then or a little before (the mind keeps what was shown for
                          `name_before` moments; the eyes rest on the thing or on the hand at
@@ -118,7 +122,7 @@ class Recall:
         self.window: dict | None = None     # the word on the ear: its trace and the answers since
         self.past: list = []                # the last `before` moments: answers and marked acts
         self.wanted: list | None = None     # the kind a word wants, moments left, how strongly
-        self.event: str | None = None       # what the last call did: "bound", "faded", "named"
+        self.event: str | None = None       # what the last call did: "bound", "stopped", "faded", "named"
 
     # -- kept trace by trace with the repertoire
 
@@ -218,6 +222,31 @@ class Recall:
         self.wanted = None
         w["paid"], w["shown"] = True, True
         self.event = "bound"
+
+    def fright(self) -> None:
+        """A fright. Within the pay window of the word on the ear it binds a stop to the word:
+        the tape of a body at rest in every stretch, bound as a paid window binds its trick. A
+        shouted word is a word and a fright in one, so it holds a stop from its first shout
+        on. A word that names a kind takes no stop."""
+        w = self.window
+        if w is None or w["paid"] or len(w["answers"]) > self.rule["pay_window"]:
+            return
+        k = w["k"]
+        if self.named(k) is not None:
+            return
+        if not self.bound(k):
+            self.tape[k] = 0.0          # what it held has faded: the stop is taken as it is
+        rest = np.zeros(sum(SLOTS))
+        rest[STARTS + RESTING] = 1.0
+        for b in range(BINS):
+            self.tape[k, b] = rest if not self.tape[k, b].any() else (
+                self.tape[k, b] + self.rule["rate"] * (rest - self.tape[k, b]))
+        self.hold[k] += self.rule["gain"] * (1.0 - self.hold[k])
+        self.paid[k] += 1
+        self.name[k] = 0.0
+        self.wanted = None
+        w["paid"], w["shown"] = True, True
+        self.event = "stopped"
 
     def moment(self, answers, reached: bool = False, spoke: bool = False) -> None:
         """The answers of a moment, whether a thing of the wanted kind was reached at it, and

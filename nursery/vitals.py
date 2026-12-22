@@ -2,7 +2,8 @@
 
 A life that learns can lose what its schooling gave it. The vitals say where to look: how far
 the synapses moved from where the life began, how the critic's forecast erred, how often the
-choice was heated, what the rests taught, what the memories hold, and which answers each slot
+choice was heated, how many lessons the recall memory's consolidation gave the cortex at paid
+moments (`lessons`), what the rests taught, what the memories hold, and which answers each slot
 gave. `life.py` writes them into every line of its log (`vitals`).
 
     vitals = Vitals(brain)
@@ -29,6 +30,7 @@ class Vitals:
         self.n = 0
         self.sums = dict.fromkeys(("td", "value", "entropy", "want", "heat", "level"), 0.0)
         self.learned = self.heated = self.calm = 0
+        self.lessons = 0.0          # rows the cortex was taught at paid moments, outside a rest
         self.rests = dict.fromkeys(("rests", "acts", "needed", "taught", "moved"), 0.0)
         self.answers = [np.zeros(width) for width in SLOTS]
 
@@ -52,6 +54,7 @@ class Vitals:
                 self.sums["td"] += abs(float(learning.get("td_error", 0.0)))
                 self.sums["value"] += float(learning.get("value", 0.0))
                 self.sums["entropy"] += float(learning.get("policy_entropy", 0.0))
+                self.lessons += float(learning.get("consolidation_taught", 0.0))
         rest = getattr(brain, "last_rest", None)
         if rest and rest is not self.rest:
             self.rest = rest
@@ -80,6 +83,7 @@ class Vitals:
             "level": round(self.sums["level"] / n, 3),
             "heated": round(self.heated / n, 3),
             "heat": round(self.sums["heat"] / heated, 3),
+            "lessons": int(self.lessons),
             "rest": {part: int(value) for part, value in self.rests.items()},
             "journal": int(len(brain.paid_counts)),
             "writes": int(brain.hippocampus.writes) if brain.hippocampus is not None else 0,

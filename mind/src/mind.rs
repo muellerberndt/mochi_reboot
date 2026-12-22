@@ -7,12 +7,15 @@
 //! 3. the brain's focus fills `eyes` and `gaze` and turns the head;
 //! 4. the moment's pay is the room's (meal, treat, stroke, sleep, hit), the curiosity pay
 //!    (boredom falls with the surprise on the map, and that fall is paid as a meal is by
-//!    hunger) and a fright where the hand comes at the body fast or lifts a Mochi that trusts
-//!    it little; the brain learns from the whole of it, or with the gene `taught_by` at
-//!    `Player` from what its player did to it alone (treat, stroke, fright, hit);
+//!    hunger) and a fright where the hand comes at the body fast, lifts a Mochi that trusts
+//!    it little, or a sharp sound reached it; the brain learns from the whole of it, or with
+//!    the gene `taught_by` at `Player` from what its player did to it alone (treat, stroke,
+//!    fright, hit);
 //! 5. its mood and its trust move with what the moment brought, and fill the sense `heart`;
 //! 6. the memory of heard words fills the sense `recall` (see `recall`);
-//! 7. the brain lives the moment and answers its six slots.
+//! 7. the brain lives the moment and answers its six slots; for the `startle` moments from a
+//!    fright the body stays, does not hop and lets go of what it holds, whatever the brain
+//!    answered.
 //!
 //! The heart. Mood is how it is with itself: it follows its ease (1 less its heaviest need) and
 //! is lifted or lowered by every pay. Trust is what the hand and the treats of its player were
@@ -20,6 +23,14 @@
 //! hand that picks it up while it trusts little, and a hit with the hand close lower it. Both
 //! are born rules (the contract's `mind.heart`) on what was lived, and the brain takes them as
 //! a sense: what a happy, a sad, a trusting or a shy Mochi does is learned.
+//!
+//! A fright. The hand in view at two moments one after the other, nearing the body fast and
+//! ending near it, is one. The hand taking the body off the floor at little trust is one. A
+//! sharp sound, as a shout is (`scold`), is one with no hand in it, at the moment after it
+//! reached the mind. The first and the last come at most once in `every` moments. A fright
+//! pays, lowers the trust, and stops the body for `startle` moments (the fright's own moment
+//! is the first of them): the start is a born reflex of the body and no answer of the brain.
+//! A fright within the pay window of a word on the ear binds a stop to the word (see `recall`).
 //!
 //! The ear holds an utterance for `ear_hold` moments and its fading echo for `ear_echo` more.
 //! A word excites it: while the word or the louder half of its echo is on the ear, the answers
@@ -31,6 +42,18 @@
 //! else a word of its repertoire, where the records bring one back for the moment or, with the
 //! chance `recite`, one drawn by how often it was heard; else its own call, a sound it is born
 //! with.
+//!
+//! While it sleeps, one moment in `rest_every` is a rest of the brain, in which the brain's
+//! recall memory teaches its cortex. A mind sets the brain's recall consolidation to its gene
+//! `consolidation` when it takes the brain, and a life holds no rest with that gene at 0 or
+//! with `rest_every` at 0. A mind is born with both at 0.
+//!
+//! A Mochi is born with traits (see `traits`), given to its mind at its making. Each moves one
+//! rule for this Mochi: the trust a life begins at, what the hand adds to its trust and what
+//! a fright and a hit take from it, the speed of a hand that frightens it and the length of
+//! its start, the ease its mood follows, the chance that a heard sound becomes a word of its
+//! own, and the curiosity a thing of each kind of toy gives. A mind given none has every
+//! factor at 1.
 //!
 //! Nothing here chooses an action. The ring is a fixed read of the map in the body's frame. A
 //! brain composed with the tuned coding takes every reading on tuned cells and the ring by
@@ -47,6 +70,8 @@ use crate::num::{atan2, clip, cos, distance, dot, exp, norm, py_sum, round_half_
 use crate::recall::{layout, Answers, Did, Recall, Shown};
 use crate::repertoire::Repertoire;
 use crate::spec::{spec, Table, BODY, BOREDOM, NEEDS, RAW_NEEDS, RAYS, READINGS, SINCE, SLOTS, TOUCH};
+use crate::traits::Traits;
+use serde_json::Value;
 
 /// Fields of the tuned gaze: the bearing of the thing the eyes rest on, its distance, the
 /// head's turn, then whether the focus chose the thing and whether it is in view.
@@ -120,8 +145,13 @@ pub struct Genes {
     pub recall: bool,
     /// The chance an utterance with no word for the moment is a word.
     pub recite: f64,
-    /// Moments between two rests while asleep.
+    /// Moments between two rests while asleep; 0 for no rest.
     pub rest_every: i64,
+    /// The brain's recall consolidation in this life (lessons of paid acts at paid moments and
+    /// in a rest); None leaves the brain's own.
+    pub consolidation: Option<f64>,
+    /// Moments a fright stops the body for; 0 for none.
+    pub startle: i64,
     /// The pay the brain learns from.
     pub taught_by: TaughtBy,
     /// Metres within which a thing is the focus's thing.
@@ -151,10 +181,56 @@ impl Genes {
             recall: true,
             recite: s.recite,
             rest_every: s.rest_every,
+            consolidation: Some(s.consolidation),
+            startle: s.fright.startle,
             taught_by: TaughtBy::All,
             near: 0.3,
             ahead: 0.26,
         }
+    }
+
+    /// These genes with those the JSON object `given` names put in their place, as the
+    /// reference takes genes by name: yes or no for `ring`, `repertoire`, `heart` and
+    /// `recall`, a whole number for a count of moments, "all" or "player" for `taught_by`, a
+    /// number or null for `consolidation`, a number for every other gene. A name that is no
+    /// gene is refused, as the reference refuses it, and so is a value of another kind.
+    pub fn given(&self, given: &Value) -> Answer<Genes> {
+        let named = given.as_object().ok_or_else(|| "genes are an object of names and values".to_string())?;
+        let mut gene = self.clone();
+        for (name, value) in named {
+            let number = || value.as_f64().ok_or_else(|| format!("the gene {name} is a number"));
+            let whole = || value.as_i64().ok_or_else(|| format!("the gene {name} is a whole number"));
+            let flag = || value.as_bool().ok_or_else(|| format!("the gene {name} is yes or no"));
+            match name.as_str() {
+                "ring" => gene.ring = flag()?,
+                "curiosity" => gene.curiosity = number()?,
+                "curiosity_cap" => gene.curiosity_cap = number()?,
+                "curiosity_relief" => gene.curiosity_relief = number()?,
+                "ear_hold" => gene.ear_hold = whole()?,
+                "ear_echo" => gene.ear_echo = whole()?,
+                "ear_gain" => gene.ear_gain = number()?,
+                "word_heat" => gene.word_heat = number()?,
+                "rouse" => gene.rouse = number()?,
+                "voice_hold" => gene.voice_hold = whole()?,
+                "voice_gap" => gene.voice_gap = whole()?,
+                "repertoire" => gene.repertoire = flag()?,
+                "heart" => gene.heart = flag()?,
+                "recall" => gene.recall = flag()?,
+                "recite" => gene.recite = number()?,
+                "rest_every" => gene.rest_every = whole()?,
+                "consolidation" => gene.consolidation = if value.is_null() { None } else { Some(number()?) },
+                "startle" => gene.startle = whole()?,
+                "taught_by" => {
+                    let word = value.as_str().ok_or_else(|| format!("the gene {name} is a word"))?;
+                    gene.taught_by =
+                        TaughtBy::named(word).ok_or_else(|| format!("the gene {name} is \"all\" or \"player\", not {word}"))?;
+                }
+                "near" => gene.near = number()?,
+                "ahead" => gene.ahead = number()?,
+                other => return Err(format!("the mind has no gene {other}")),
+            }
+        }
+        Ok(gene)
     }
 }
 
@@ -369,6 +445,10 @@ struct Glance {
 
 pub struct Mind<B: BrainPort, C: Chance> {
     pub gene: Genes,
+    /// What this Mochi was born with.
+    pub traits: Traits,
+    /// Times the curiosity a thing of each kind gives, by the kind's number.
+    pub taste: Vec<f64>,
     pub brain: B,
     /// The seed its call and its draws came from; 0 for a mind made on given draws.
     pub seed: u64,
@@ -390,6 +470,10 @@ pub struct Mind<B: BrainPort, C: Chance> {
     pub hand_at: Option<[f64; 2]>,
     /// Moments since the last fright.
     pub since_fright: i64,
+    /// A sharp sound reached it since the last moment.
+    pub scolded: bool,
+    /// Moments the body is stopped for after a fright.
+    pub startled: i64,
     /// A thing of the wanted kind lies within reach.
     pub reached: bool,
     /// Moments left of its utterance, and of the silence after it.
@@ -411,7 +495,8 @@ pub struct Mind<B: BrainPort, C: Chance> {
     pub asleep_for: i64,
     /// The map's things in the body's frame.
     pub things: Vec<Thing>,
-    /// The brain's own answers of the last moment.
+    /// The brain's own answers of the last moment, which a body stopped by a fright does not
+    /// take in three of its slots.
     pub own: Vec<i64>,
     /// The thing the eyes rest on (a place in `things`); whether the focus chose it.
     pub attended: (Option<usize>, bool),
@@ -427,13 +512,20 @@ pub struct Mind<B: BrainPort, C: Chance> {
 type Fill<B, C> = fn(&Mind<B, C>, &Sensed, &Glance) -> Answer<Vec<f64>>;
 
 impl<B: BrainPort> Mind<B, Seeded> {
-    /// A mind around `brain` with the genes it is born with. Its call and its draws come from
-    /// `seed`.
+    /// A mind around `brain` with the genes it is born with and the traits of the Mochi the
+    /// nursery schools. Its call and its draws come from `seed`.
     pub fn new(brain: B, handed: f64, seed: u64) -> Answer<Self> {
+        Mind::with_traits(brain, handed, seed, Traits::standard())
+    }
+
+    /// A mind around `brain` with the genes it is born with and the traits given. Its call
+    /// and its draws come from `seed`.
+    pub fn with_traits(brain: B, handed: f64, seed: u64, traits: Traits) -> Answer<Self> {
         let mut mind = Mind::with_chance(
             brain,
             handed,
             Genes::born(),
+            traits,
             Seeded::new(seed, STREAM_MIND),
             Seeded::new(seed, STREAM_WORDS),
             &mut Seeded::new(seed, STREAM_CALL),
@@ -461,12 +553,28 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
     ];
 
     /// A mind around `brain`: `own` gives the mind's draws, `words` the repertoire's, and the
-    /// call is drawn on `call`.
-    pub fn with_chance(brain: B, handed: f64, gene: Genes, own: C, words: C, call: &mut dyn Chance) -> Answer<Self> {
+    /// call is drawn on `call`. The trait `keen` moves the chance that a heard sound becomes
+    /// a word, and `bold` the trust the life begins at.
+    pub fn with_chance(
+        mut brain: B,
+        handed: f64,
+        gene: Genes,
+        traits: Traits,
+        own: C,
+        words: C,
+        call: &mut dyn Chance,
+    ) -> Answer<Self> {
         let s = spec();
+        if traits.taste.len() != s.traits.tasted.len() {
+            return Err(format!("a taste holds {} numbers, one for each kind of toy", s.traits.tasted.len()));
+        }
+        let taste = traits.by_kind();
+        Self::consolidate(&mut brain, &gene)?;
         let normals: Vec<f64> = (0..made_up_draws()).map(|_| call.normal()).collect();
         let call = adapted(&ear_code(&made_up(&normals)));
-        let repertoire = Repertoire::new(s.ear_width(), s.repertoire, words);
+        let mut rules = s.repertoire;
+        rules.take = s.repertoire.take * traits.keen;
+        let repertoire = Repertoire::new(s.ear_width(), rules, words);
         let ring = brain.ring_width();
         let tuned = Some(ring) == s.tuned.width("ring");
         let table = if tuned { &s.tuned } else { &s.plain };
@@ -480,8 +588,11 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         }
         let cool = brain.temperature();
         let pending = brain.pending();
+        let trust = (s.trust.start * traits.bold).min(1.0);
         Ok(Mind {
             gene,
+            traits,
+            taste,
             brain,
             seed: 0,
             handed,
@@ -490,9 +601,11 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             repertoire,
             recall: Recall::new(0),
             mood: s.mood.start,
-            trust: s.trust.start,
+            trust,
             hand_at: None,
             since_fright: LONG_SINCE,
+            scolded: false,
+            startled: 0,
             reached: false,
             uttering: 0,
             quiet: 0,
@@ -515,6 +628,24 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         })
     }
 
+    /// The brain's recall consolidation in a life with these genes: where the gene
+    /// `consolidation` names one and the brain holds a recall memory of another, the brain is
+    /// retuned to the gene's.
+    fn consolidate(brain: &mut B, gene: &Genes) -> Answer<()> {
+        match (gene.consolidation, brain.consolidation()) {
+            (Some(wanted), Some(held)) if held != wanted => brain.retune_consolidation(wanted),
+            _ => Ok(()),
+        }
+    }
+
+    /// Gives the mind other genes, as a mind made with them has them: the brain's recall
+    /// consolidation is set as at the mind's making.
+    pub fn set_genes(&mut self, gene: Genes) -> Answer<()> {
+        Self::consolidate(&mut self.brain, &gene)?;
+        self.gene = gene;
+        Ok(())
+    }
+
     /// The places `Sensed::lit` answers for: the centres of the map's cells.
     pub fn watched(&self) -> Vec<[f64; 2]> {
         self.brain.map_centers()
@@ -533,6 +664,11 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             self.recall.heard(self.repertoire.last, shown, &near);
         }
         taken
+    }
+
+    /// A sharp sound reaches it, as a shout is: a fright with no hand in it, at the next moment.
+    pub fn scold(&mut self) {
+        self.scolded = true;
     }
 
     /// The kind of the thing the hand shows: the thing the eyes rest on where the hand, in
@@ -596,7 +732,7 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
                 let to = [at[0] - was[0], at[1] - was[1]];
                 let speed = norm(&step) / over;
                 let nearing = dot(&step, &to) / norm(&to).max(1e-9) / over;
-                fright = nearing > s.fright.speed && far < s.fright.range && self.since_fright >= s.fright.every;
+                fright = nearing > s.fright.speed / self.traits.jumpy && far < s.fright.range && self.since_fright >= s.fright.every;
                 company = speed < s.trust.slow && far < s.trust.company_range && self.since_fright >= s.trust.calm_after;
             }
             close = far < s.trust.hurt_range;
@@ -608,34 +744,45 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             // taken off the floor by a hand it does not trust
             fright = true;
         }
+        if self.scolded {
+            // a sharp sound: a fright with no hand in it, at most one in `every` moments
+            fright = fright || self.since_fright >= s.fright.every;
+            self.scolded = false;
+        }
         let mut total = total;
         if fright {
             self.since_fright = 0;
+            self.startled = round_half_even(self.gene.startle as f64 * self.traits.jumpy) as i64;
             total += s.fright.pay;
+            if self.gene.recall {
+                // the word on the ear holds a stop from here on
+                self.recall.fright();
+            }
         }
         if !self.gene.heart {
             return fright;
         }
+        let (warm, touchy) = (self.traits.warm, self.traits.touchy);
         if has(Event::Stroke) {
-            self.trust += s.trust.stroke * (1.0 - self.trust);
+            self.trust += (s.trust.stroke * warm).min(1.0) * (1.0 - self.trust);
         }
         if has(Event::Treat) {
-            self.trust += s.trust.treat * (1.0 - self.trust);
+            self.trust += (s.trust.treat * warm).min(1.0) * (1.0 - self.trust);
         }
         if company {
-            self.trust += s.trust.company * (1.0 - self.trust);
+            self.trust += (s.trust.company * warm).min(1.0) * (1.0 - self.trust);
         }
         if fright {
-            self.trust -= s.trust.fright * self.trust;
+            self.trust -= (s.trust.fright * touchy).min(1.0) * self.trust;
         }
         if has(Event::Hit) && close {
-            self.trust -= s.trust.hurt * self.trust;
+            self.trust -= (s.trust.hurt * touchy).min(1.0) * self.trust;
         }
         let mut heaviest = f64::NEG_INFINITY;
         for (weight, need) in s.mood.weights.iter().zip(&sensed.raw_needs) {
             heaviest = heaviest.max(weight * need);
         }
-        let ease = 1.0 - heaviest;
+        let ease = 1.0 - heaviest + self.traits.sunny;
         self.mood = clip(self.mood + s.mood.follow * (ease - self.mood) + s.mood.lift * total, 0.0, 1.0);
         fright
     }
@@ -664,7 +811,7 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
     /// is held at `rouse` or more.
     fn heat(&mut self) -> Answer<()> {
         let (heat, rouse) = (self.gene.word_heat, self.gene.rouse);
-        let on = matches!(&self.heard, Some((_, age)) if *age < self.gene.ear_hold + self.gene.ear_echo / 2);
+        let on = matches!(&self.heard, Some((_, age)) if *age < self.gene.ear_hold + self.gene.ear_echo.div_euclid(2));
         if on && rouse > 0.0 {
             if let Some(level) = self.brain.arousal() {
                 self.brain.set_arousal(level.max(rouse));
@@ -869,8 +1016,8 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
     }
 
     /// The curiosity of a moment: for each thing the map holds, the map's surprise at its
-    /// cells (cut at `FULL_SURPRISE`, as a share of it), summed, times the gene `curiosity`,
-    /// at most `curiosity_cap`.
+    /// cells (cut at `FULL_SURPRISE`, as a share of it) times the taste for its kind, summed,
+    /// times the gene `curiosity`, at most `curiosity_cap`.
     fn curiosity(&self) -> f64 {
         let Some(last) = self.brain.map_surprise() else {
             return 0.0;
@@ -884,7 +1031,7 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             for cell in &thing.cells {
                 most = most.max(last[*cell]);
             }
-            shares.push(most.min(FULL_SURPRISE) / FULL_SURPRISE);
+            shares.push(most.min(FULL_SURPRISE) / FULL_SURPRISE * self.taste[thing.kind]);
         }
         self.gene.curiosity_cap.min(self.gene.curiosity * py_sum(&shares))
     }
@@ -1036,7 +1183,13 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         }
         let asleep = sensed.events.contains(&Event::Slept) || (self.asleep_for > 0 && sensed.body[5] > 0.5);
         self.asleep_for = if asleep { self.asleep_for + 1 } else { 0 };
-        let rest = asleep && self.asleep_for % self.gene.rest_every == 1;
+        // a rest teaches through the consolidation: with none of it a life holds no rest
+        let every = match self.gene.consolidation {
+            Some(consolidation) if consolidation > 0.0 => self.gene.rest_every,
+            None => self.gene.rest_every,
+            Some(_) => 0,
+        };
+        let rest = every > 0 && asleep && self.asleep_for % every == 1;
         self.now = Some(Moment { observation, pay, total, taught, rest, thing, focused, at, heading, head_to });
         Ok(())
     }
@@ -1053,7 +1206,8 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
     }
 
     /// The second half: the brain lives the moment, acts and learns from its pay. Gives the
-    /// six answers for the body.
+    /// six answers for the body. `own` holds the brain's own answers, which a body stopped by
+    /// a fright does not take in its drive, its hop and its mouth.
     pub fn decide(&mut self) -> Answer<Vec<i64>> {
         let now = self.now.clone().ok_or_else(|| "decide follows sense".to_string())?;
         self.heat()?;
@@ -1068,7 +1222,15 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         }
         self.pending = true;
         self.own = own.clone();
-        let answers = own;
+        let mut answers = own;
+        if self.startled > 0 {
+            // a fright stops the body: it stays and lets go of what it holds
+            let s = spec();
+            self.startled -= 1;
+            answers[s.drive_slot] = s.stay;
+            answers[s.hop_slot] = 0;
+            answers[s.mouth_slot] = s.let_go;
+        }
         self.said = None;
         if self.uttering > 0 {
             self.uttering -= 1;

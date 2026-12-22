@@ -13,8 +13,8 @@ if (!path) {
   process.exit(2);
 }
 
-const CALLS = ['mind_buffer', 'mind_buffer_len', 'mind_release', 'mind_new', 'mind_load', 'mind_drop',
-  'mind_hear', 'mind_moment', 'mind_answer', 'mind_view', 'mind_save'];
+const CALLS = ['mind_buffer', 'mind_buffer_len', 'mind_release', 'mind_new', 'mind_born', 'mind_load', 'mind_drop',
+  'mind_hear', 'mind_scold', 'mind_genes', 'mind_move', 'mind_moment', 'mind_answer', 'mind_view', 'mind_save'];
 // the room's buffers: rays, touch, body, needs, since, pay, raw needs, then eight single values
 const SENSE_FLOATS = 16 + 12 + 16 + 20 + 24 + 5 + 5 + 8;
 const BODY = 16 + 12;                   // where the body sense begins
@@ -23,6 +23,10 @@ const EAR = 208;                        // an utterance's code: 16 frames of 13 
 const ANSWER_FLOATS = 8;                // six slot answers, the head's bearing, the curiosity pay
 const EVENT_FLOATS = 3;                 // an event: its place among the room's event names, an id, a value
 const LIFTED = 17;                      // the event `lifted`: the hand took the body off the floor
+const EVERY = 10;                       // a fright comes at most once in this many moments
+const TRAITS = ['bold', 'warm', 'touchy', 'jumpy', 'sunny', 'keen'];
+const REST = '1,1,0,1,0,0';             // the placeholder's answers: stay, no turn, no hop, hold, quiet, up
+const STOPPED = '1,1,0,0,0,0';          // a body a fright stopped lets go
 
 function check(holds, what) {
   if (!holds) {
@@ -65,30 +69,75 @@ put(litAt, new Uint8Array(LIT_BYTES));
 const code = Float32Array.from({ length: EAR }, (_, k) => Math.sin(0.37 * k) + 0.2 * (k % 13));
 put(earAt, code);
 lib.mind_hear(mind, earAt, EAR);
-for (let n = 0; n < 3; n++) lib.mind_moment(mind, sensesAt, SENSE_FLOATS, 0, 0, litAt, LIT_BYTES, 0, 0);
+const live = (m, eventsAt = 0, events = 0) => lib.mind_moment(m, sensesAt, SENSE_FLOATS, 0, 0, litAt, LIT_BYTES, eventsAt, events);
+const read = (m = mind) => JSON.parse(new TextDecoder().decode(take(lib.mind_view(m))));
+const body = (m = mind) => {
+  check(lib.mind_answer(m, answer, ANSWER_FLOATS) === ANSWER_FLOATS, 'mind_answer writes eight floats');
+  return Array.from(new Float32Array(lib.memory.buffer, answer, 6)).join(',');
+};
+
+// the view of the first moment tells what this Mochi was born with, and the next one does not
+live(mind);
+const born = read().born;
+check(born && TRAITS.every(name => Number.isFinite(born[name])), `the first view tells the traits (${JSON.stringify(born)})`);
+check(Object.keys(born.taste).length === 10 && Number.isFinite(born.taste.ball), 'and a taste for each kind of toy');
+check(Math.abs(born.bold - 1.1218918795065198) < 1e-9 && Math.abs(born.sunny - 0.03353306676179635) < 1e-9
+  && Math.abs(born.taste.other - 0.8647668300165491) < 1e-9, `the traits of the seed 7 (${born.bold}, ${born.sunny}, ${born.taste.other})`);
+for (let n = 0; n < 2; n++) live(mind);
 check(lib.mind_answer(mind, answer, ANSWER_FLOATS) === ANSWER_FLOATS, 'mind_answer writes eight floats');
 const told = Array.from(new Float32Array(lib.memory.buffer, answer, ANSWER_FLOATS));
-check(told.join(',') === '1,1,0,1,0,0,0,0', `the placeholder answers stay, with the head ahead and no curiosity (${told})`);
+check(told.join(',') === `${REST},0,0`, `the placeholder answers stay, with the head ahead and no curiosity (${told})`);
 
-const read = () => JSON.parse(new TextDecoder().decode(take(lib.mind_view(mind))));
 const view = read();
+check(!('born' in view), 'a later view tells no traits');
 for (const field of ['focus', 'believed', 'surprise', 'pay', 'answers', 'resting', 'at', 'heading', 'mood', 'trust',
   'fright', 'recall', 'shown']) {
   check(field in view, `the view holds ${field}`);
 }
 check(Math.abs(view.at[0] - 2.0) < 1e-3 && Math.abs(view.at[1] - 1.6) < 1e-3, `the view gives the room's own place (${view.at})`);
 check(Math.abs(view.heading) < 1e-3, `and the room's own heading (${view.heading})`);
-check(view.mood > 0 && view.mood < 1 && view.trust > 0 && view.trust < 0.5, `a mood and the trust of a newborn (${view.mood}, ${view.trust})`);
+check(view.mood > 0 && view.mood < 1 && Math.abs(view.trust - 0.3 * born.bold) < 1e-4, `a mood, and the trust a life begins at times bold (${view.mood}, ${view.trust})`);
 check(view.fright === false && !('fright' in view.pay), 'a quiet moment holds no fright');
 for (const field of ['acts', 'wanted', 'word', 'event']) check(field in view.recall, `the view's recall holds ${field}`);
 
 // an event of the room reaches the mind: lifted by a hand it trusts little, it takes a fright
 const eventsAt = room(EVENT_FLOATS * 4);
 put(eventsAt, Float32Array.from([LIFTED, 0, 0.4]));
-lib.mind_moment(mind, sensesAt, SENSE_FLOATS, 0, 0, litAt, LIT_BYTES, eventsAt, 1);
+live(mind, eventsAt, 1);
 const lifted = read();
 check(lifted.fright === true && lifted.pay.fright < 0, `a lift frightens a newborn (${JSON.stringify(lifted.pay)})`);
 check(lifted.trust < view.trust && lifted.mood < view.mood, 'and its trust and its mood fall');
+// the fright stops the body: it stays, does not hop and lets go, for six moments times its `jumpy`
+const start = Math.round(6 * born.jumpy);
+check(body() === STOPPED && lifted.answers.join(',') === STOPPED, `a frightened body is stopped (${body()})`);
+
+// a sharp sound: sooner after a fright than one may come again it frightens no one
+lib.mind_scold(mind);
+live(mind);
+check(read().fright === false, 'a sharp sound too soon after a fright is no fright');
+for (let n = 2; n < EVERY; n++) {
+  live(mind);
+  check(body() === (n < start ? STOPPED : REST), `moment ${n} after the fright: stopped for ${start} moments (${body()})`);
+}
+lib.mind_scold(mind);
+live(mind);
+const shouted = read();
+check(shouted.fright === true && shouted.pay.fright < 0 && body() === STOPPED, 'a sharp sound frightens at the next moment, and the body is stopped');
+
+// genes by name: with `startle` at 0 a fright stops no body
+const text = words => { const data = new TextEncoder().encode(words); const at = room(data.byteLength); put(at, data); return [at, data.byteLength]; };
+const genes = words => { const [at, len] = text(words); const taken = lib.mind_genes(mind, at, len); lib.mind_release(at); return taken; };
+check(genes('{"startle": 0, "consolidation": null}') === 1, 'mind_genes takes genes by name');
+check(genes('{"tail": 1}') === 0 && genes('{"startle": 0.5}') === 0 && genes('startle') === 0, 'and refuses a name that is no gene, a value of another kind and a text that is no JSON');
+for (let n = 0; n < EVERY; n++) live(mind);
+lib.mind_scold(mind);
+live(mind);
+check(read().fright === true && body() === REST, 'with the gene startle at 0 a fright stops no body');
+
+// another room: the mind lives on
+lib.mind_move(mind);
+live(mind);
+check(body() === REST && read().believed.length === 0, 'after a change of room the mind lives its next moment');
 
 const saved = take(lib.mind_save(mind));
 check(new TextDecoder().decode(saved.subarray(0, 10)) === 'MOCHI-MIND', 'a save begins as a save of the mind');
@@ -97,11 +146,25 @@ put(savedAt, saved);
 const again = lib.mind_load(savedAt, saved.byteLength);
 check(again !== 0, 'mind_load reads what mind_save gave');
 check(lib.mind_load(savedAt, 4) === 0, 'and refuses bytes cut short');
-lib.mind_moment(again, sensesAt, SENSE_FLOATS, 0, 0, litAt, LIT_BYTES, 0, 0);
+live(again);
 check(lib.mind_answer(again, answer, ANSWER_FLOATS) === ANSWER_FLOATS, 'the loaded mind lives a moment');
+check(JSON.stringify(read(again).born) === JSON.stringify(born), 'and tells the traits it was saved with at its first moment');
 lib.mind_drop(again);
+
+// the bytes of a brain alone are a newborn: born from the seed given, or from the seed 0
+const [brainAt, brainLen] = text('placeholder');
+const other = lib.mind_born(brainAt, brainLen, 21);
+check(other !== 0, 'mind_born makes a newborn around a brain of bytes');
+live(other);
+const others = read(other).born;
+check(others && others.bold !== born.bold && Math.abs(read(other).trust - Math.min(1, 0.3 * others.bold)) < 1e-4, `a newborn of another seed has traits of its own (${others.bold})`);
+lib.mind_drop(other);
+check(lib.mind_born(savedAt, saved.byteLength, 21) === 0, 'mind_born takes no save');
+const plain = lib.mind_load(brainAt, brainLen);
+check(plain !== 0, 'mind_load reads the bytes of a brain alone');
+lib.mind_drop(plain);
 lib.mind_drop(mind);
-for (const ptr of [answer, sensesAt, litAt, earAt, eventsAt, savedAt]) lib.mind_release(ptr);
+for (const ptr of [answer, sensesAt, litAt, earAt, eventsAt, savedAt, brainAt]) lib.mind_release(ptr);
 
 console.log(`${path}: ${bytes.byteLength} bytes, no imports, ${CALLS.length} calls answered`);
 console.log(`view: ${Object.keys(view).join(', ')}`);
