@@ -16,7 +16,9 @@ word. The brain takes a heard code with each band's mean over the utterance take
 (`contract.adapted`): the takes of one word stay alike (0.89), two words lie apart (0.19), and
 another microphone changes neither. The ear holds an utterance for `ear_hold` moments and its
 fading echo for `ear_echo` more: a word is on the ear while the acts that answer it are chosen.
-The page keeps the ear shut while Mochi's own voice sounds.
+The page keeps the ear shut while Mochi's own voice sounds. A word excites it: while the word
+or the louder half of its echo is on the ear, the answers are drawn at `word_heat` times the
+choice's temperature, so a word is followed by acts it seldom shows, and a treat can pick one.
 
 The voice. A spoken answer begins an utterance of `voice_hold` moments, and `voice_gap`
 moments of silence follow it. What is said: a sound the brain was paid for at moments like this
@@ -50,6 +52,8 @@ GENES = {
     "curiosity_cap": float(RULES["curiosity"]["cap"]),  # the most curiosity pays a moment
     "ear_hold": int(RULES["ear"]["hold"]),             # moments an utterance stays on the ear
     "ear_echo": int(RULES["ear"]["echo"]),             # moments its echo fades over after that
+    "ear_gain": float(RULES["ear"]["gain"]),           # the length of a heard code as the brain takes it
+    "word_heat": float(RULES["ear"]["heat"]),          # times the choice's temperature while a word is on the ear
     "voice_hold": int(RULES["voice"]["hold"]),         # moments an utterance of its own lasts
     "voice_gap": int(RULES["voice"]["gap"]),           # moments of silence after it
     "repertoire": True,    # words are the few heard sounds it took up (`repertoire.py`)
@@ -78,6 +82,8 @@ class Mind:
         self.tuned = (ring.stop - ring.start) == TUNED["ring"]   # how this brain takes its senses
         room.watch(self.home.centers)
         self.heard: list | None = None      # an utterance on the ear and its age in moments
+        self.cool = float(brain.learner.config.temperature)   # the choice's own temperature
+        self.hot = False
         self.saying: np.ndarray | None = None
         # a sampled action awaits its outcome (a loaded brain may hold one)
         self.pending = getattr(brain, "decision_id", None) is not None
@@ -106,7 +112,24 @@ class Mind:
             return np.zeros((1, EAR.width))
         code, age = self.heard
         over = age - self.gene["ear_hold"] + 1
+        code = self.gene["ear_gain"] * code
         return code if over <= 0 else code * (1.0 - over / (self.gene["ear_echo"] + 1.0))
+
+    def _heat(self) -> None:
+        """A word on the ear excites it: while the word or the louder half of its echo is on
+        the ear, the brain draws its answers at `word_heat` times its temperature."""
+        heat = self.gene["word_heat"]
+        hot = (heat != 1.0 and self.heard is not None
+               and self.heard[1] < self.gene["ear_hold"] + self.gene["ear_echo"] // 2)
+        if hot != self.hot:
+            self.brain.retune(temperature=self.cool * (heat if hot else 1.0))
+            self.hot = hot
+
+    def calm(self) -> None:
+        """The choice back at its own temperature (before the brain is saved)."""
+        if self.hot:
+            self.brain.retune(temperature=self.cool)
+            self.hot = False
 
     def _utter(self, observation) -> tuple[np.ndarray | None, str | None]:
         """What a spoken answer says at this moment, and what it is: "paid", "word", "call",
@@ -291,6 +314,7 @@ class Mind:
         brain, room = self.brain, self.room
         observation, pay, total, rest, thing, at, heading = self.now
         if mode == "alone":
+            self._heat()
             own = brain.live(observation, reward=[total] if self.pending else None, rest=rest)
             self.pending = True
         elif mode in ("free", "led"):

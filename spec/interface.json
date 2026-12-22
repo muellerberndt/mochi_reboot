@@ -334,7 +334,9 @@
         -0.0629
       ],
       "depth": 0.4752,
-      "about": "The brain takes a heard code with each band's mean over the utterance's 16 frames taken out, at unit length. What a voice and a microphone lay on every word alike (a level a band) goes with it, and two words lie apart: on the word table (nursery/words) the takes of one word are alike at a median cosine of 0.89 and two words at 0.19, against 0.97 and 0.74 for the codes as the ear gives them. To sound a code the brain gives, the page gives the voice `tilt` (a level a band, the same in every frame) plus `depth` times the code at unit length. An utterance is on the ear at full strength for `hold` moments; its echo fades in equal steps to zero over `echo` more. A new utterance replaces it. The page keeps the ear shut while Mochi's own voice sounds."
+      "about": "The brain takes a heard code with each band's mean over the utterance's 16 frames taken out, at unit length. What a voice and a microphone lay on every word alike (a level a band) goes with it, and two words lie apart: on the word table (nursery/words) the takes of one word are alike at a median cosine of 0.89 and two words at 0.19, against 0.97 and 0.74 for the codes as the ear gives them. To sound a code the brain gives, the page gives the voice `tilt` (a level a band, the same in every frame) plus `depth` times the code at unit length. The brain takes the code at the length `gain`. An utterance is on the ear at full strength for `hold` moments; its echo fades in equal steps to zero over `echo` more. A new utterance replaces it. The page keeps the ear shut while Mochi's own voice sounds. While an utterance or the louder half of its echo is on the ear the brain draws its answers at `heat` times the choice's temperature.",
+      "gain": 1.0,
+      "heat": 1.0
     },
     "voice": {
       "hold": 4,

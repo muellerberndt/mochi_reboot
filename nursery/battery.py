@@ -41,6 +41,8 @@ from mind import Mind
 from mother import Mother
 
 STAY = np.array([1, 1, 0, 1, 0, 0])
+MODE = ["alone"]    # how the brain lives a test: "alone" learns from its pay, "free" learns nothing
+GENES: dict = {}    # the mind's genes of a run
 
 
 def scene(seed: int, hunger: float = 0.3, tiredness: float = 0.2) -> Flat:
@@ -73,7 +75,7 @@ def live(mind: Mind, room: Flat, moments: int, until=None, hold: bool = False,
     sensed = room.moment()
     for t in range(moments):
         mind.sense(sensed)
-        mind.decide("alone")
+        mind.decide(MODE[0])
         if hold:
             room.act(STAY)
         if each is not None:
@@ -92,7 +94,7 @@ def ate(sensed) -> bool:
 def fresh(path: str, seed: int):
     brain = Brain.load(path)
     room = scene(seed)
-    mind = Mind(brain, room, seed=seed)
+    mind = Mind(brain, room, seed=seed, **GENES)
     return brain, mind
 
 
@@ -386,7 +388,12 @@ if __name__ == "__main__":
     p.add_argument("--out", default="")
     p.add_argument("--trials", type=int, default=6)
     p.add_argument("--only", default="")
+    p.add_argument("--genes", default="{}", help="the mind's genes, as JSON")
+    p.add_argument("--mode", default="alone", choices=["alone", "free"],
+                   help="free: the brain acts as it would and learns nothing")
     a = p.parse_args()
+    MODE[0] = a.mode
+    GENES.update(json.loads(a.genes))
     chosen = [n for n in a.only.split(",") if n] or list(TESTS)
     results = {}
     for name in chosen:

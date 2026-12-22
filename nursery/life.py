@@ -140,6 +140,7 @@ def life(a) -> None:
     if recorder is not None:
         recorder.save(os.path.join(a.out, "rows.npz"))
     if a.learn or a.save:
+        mind.calm()
         brain.save(os.path.join(a.out, "brain.npz"))
 
 
