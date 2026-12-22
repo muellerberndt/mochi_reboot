@@ -1,0 +1,27 @@
+[package]
+name = "mochi_mind"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The mind of Mochi 2.0: what stands between the room and the brain at every moment, for native callers and WebAssembly"
+license = "GPL-3.0-only"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"
+libm = "0.2"
+
+[dev-dependencies]
+mochi-world = { path = "../world" }
+# the checks read the reference's numbers at every digit they were written with
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"
+codegen-units = 1
+debug = false

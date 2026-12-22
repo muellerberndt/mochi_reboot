@@ -1,0 +1,1773 @@
+"""Records what the parity checks of the Rust mind replay.
+
+    python mind/check/record.py                 # writes mind/tests/fixtures/
+    python mind/check/record.py --only coding   # one part: coding, recall, led, alone, bare, made or made_plain
+    python mind/check/record.py --check         # says whether the record is of this reference
+
+Run it with a Python that holds the library the nursery composes its brain on. It reads the
+reference mind from `nursery/` and the contract from `spec/` under `--root` (the tree this
+crate lies in, where none is given) and changes nothing there.
+
+Seven records are written:
+
+  coding.json.z   values of the coding functions (`nursery/contract.py`), of the two codes of the
+                  library the contract builds on, and of the repertoire on scripted hearings
+  recall.json.z   what `nursery/recall_check.py` hears and what each of its lines gives (the
+                  takes of its words, and the memory of heard words after every hearing, treat
+                  and reading of a tape); windows of answers with what `recall.stretches` and
+                  `recall.trick` make of them; and a script of hearings, moments and treats with
+                  the memory after each
+  led.life        a life of the reference mind in the flat room: a small brain on the tuned
+                  coding, the mother leading, a keeper of mixed temper (it calls, names toys,
+                  chases, asks for tricks and things, gives treats), two changes of room, a sleep
+  alone.life      a small brain on the plain coding acting alone, with other genes (a word's
+                  heat, the rouse, the ear's gain, the chance to recite), a rough keeper, and a
+                  room that ran more than one moment between two it gave
+  bare.life       a small brain on the tuned coding acting alone with the genes `ring`,
+                  `heart` and `recall` off
+  made.life       a made-up brain on the tuned coding (`Made`): a brain of no learning that
+                  answers the mind's calls so that the rules a small brain's short life leaves
+                  unmet are met, in a room of the other hand and then in one of this hand, with a
+                  repertoire of few traces, a hand that moves by rule (`Hand`) and the gene
+                  `taught_by` at "player"
+  made_plain.life the made-up brain on the plain coding, composed with no sense `heart` and no
+                  sense `recall`, with no arousal and no surprise, an act that awaits its outcome
+                  at the start and the gene `repertoire` off
+
+A life holds, moment by moment, everything the mind takes from outside (the room's sensed fields
+at the precision the physical room gives them, its events, the heard codes, each answer of a
+call on the brain, the numbers its chance drew, what a keeper laid into its memory) and
+everything the reference mind made of it (the map's things in the body's frame, the pay, the
+mood and the trust, the rest, the head's bearing, what was said, the memory of heard words, each
+sense's row). The rows of the senses the mind makes, and each thing's bearing, distance and
+look, are written in full at one moment in `--rows-every` (a life's own number where its plan
+names one) and at a rest; at every moment a weighted sum of each is written. `--rows-every 1`
+with no number in the plans writes all of them.
+
+`index.json` names the reference each record was made on, by the digest of each file.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import pathlib
+import struct
+import sys
+import time
+import types
+import zlib
+
+import numpy as np
+
+HERE = pathlib.Path(__file__).resolve().parent
+REFERENCE = ["nursery/mind.py", "nursery/contract.py", "nursery/repertoire.py", "nursery/recall.py",
+             "nursery/recall_check.py", "nursery/flat.py", "nursery/mother.py", "nursery/keeper.py",
+             "nursery/compose.py", "spec/interface.json"]
+PARTS = ("coding", "recall", "led", "alone", "bare", "made", "made_plain")
+MAGIC = b"MOCHI-LIFE\x01"
+TYPES = {"u8": ("<u1", 0), "i8": ("<i1", 1), "u16": ("<u2", 2), "i32": ("<i4", 3),
+         "f32": ("<f4", 4), "f64": ("<f8", 5)}
+T_MOVE, T_HEAR, T_MOMENT, T_LAY = 1, 2, 3, 4
+SAID = {None: 0, "paid": 1, "word": 2, "call": 3, "said": 4, "heard": 5, "babble": 6}
+SOURCE = {None: -1, "said": 0, "heard": 1, "babble": 2}
+DID = {None: 0, "bound": 1, "faded": 2, "named": 3}    # what the memory of heard words did
+MADE = ("ring", "eyes", "gaze", "rays", "body", "heart", "recall")   # the senses whose rows the mind makes
+EVENTS = ("hopped", "took", "dropped", "treat", "stroke", "hit", "slept", "lifted")   # the events the mind reads
+GOLDEN = 0.6180339887498949
+# bits of a moment's flags
+(F_FRIGHT, F_FOCUS, F_REST, F_VOICE, F_EAR, F_ROWS, F_SAY, F_BEGAN, F_SURPRISE, F_GAINS, F_LIVED,
+ F_AROUSAL, F_REWARD, F_REACHED, F_HAND) = range(15)
+
+# The lives. `genes` are the mind's; `take` is the repertoire's chance for a sound heard once;
+# `temperature` is set on the brain before the mind is made; `needs` are the room's at the start
+# (hunger, tiredness, boredom, loneliness, pain); `tired` is the tiredness on arrival in the
+# second room, where it sleeps. `keeper` holds the keeper's settings (its temper, how often its
+# hand shows and its voice asks); `trust` and `mood` are the mind's at the start, the contract's
+# where not given; `passed` are the moments the room is said to have run before each moment, by
+# turns; `rows` is the life's own number for `--rows-every`; `traces` is the most traces of its
+# repertoire. `brain` "made" is the made-up brain (`Made`), with `pending` an act that awaits its
+# outcome at the start, `arousal` or `surprise` False a brain with none and `without` the senses
+# it was composed without; `handed` is the hand of each room in turn (`room.handed`), the flat
+# room's own where not given; `hand` True lets the hand move by rule (`Hand`). A life changes its
+# room at the moments `moves` names, or where it names none so that `rooms` rooms last equally
+# long. At the moments `lifts` names the room is said to tell the event `lifted` (the hand took
+# the body off the floor): the page's room tells it, the flat room has no such hand. At the
+# moments `hits` names it is said to tell a hit and to take the pay given with the moment, as
+# where the body runs into a thing with the hand elsewhere. Before the moments `treats` names the
+# player's button is pressed. After the moments `says` names the keeper's word of a kind is
+# said.
+LIVES = {
+    "led": {"coding": "tuned", "mode": "led", "moments": 300, "rooms": 3, "rows": 16, "genes": {}, "take": None,
+            "temperature": None, "needs": [0.55, 0.2, 0.3, 0.85, 0.0], "tired": 0.72, "trust": 0.7,
+            "lifts": [40, 150],
+            "keeper": {"temper": "mixed", "hand_every": 20, "hand_for": [25, 50], "ask_every": [8, 20],
+                       "comes": [3, 8]}},
+    "alone": {"coding": "plain", "mode": "alone", "moments": 120, "rooms": 2,
+              "genes": {"word_heat": 1.6, "rouse": 0.3, "ear_gain": 0.8, "recite": 0.6, "ear_hold": 2,
+                        "ear_echo": 9, "voice_hold": 3, "voice_gap": 4, "rest_every": 7,
+                        "curiosity": 0.4, "curiosity_cap": 0.6, "curiosity_relief": 0.3,
+                        "near": 0.35, "ahead": 0.3},
+              "take": 0.25, "temperature": 1.0, "needs": [0.3, 0.5, 0.6, 0.85, 0.0], "tired": None,
+              "trust": 0.5, "passed": [1, 1, 2, 1, 3], "lifts": [0, 70],
+              "keeper": {"temper": "rough", "hand_every": 10, "hand_for": [20, 40], "ask_every": [6, 14]}},
+    "bare": {"coding": "tuned", "mode": "alone", "moments": 40, "rooms": 1,
+             "genes": {"ring": False, "heart": False, "recall": False}, "take": None, "temperature": 1.0,
+             "needs": [0.3, 0.2, 0.6, 0.5, 0.0], "tired": None, "lifts": [10, 12], "says": {"6": 3, "9": 3, "22": 8},
+             "keeper": {"temper": "rough", "hand_every": 6, "hand_for": [30, 40]}},
+    "made": {"coding": "tuned", "mode": "alone", "brain": "made", "moments": 72, "rooms": 2, "moves": [28],
+             "handed": [-1.0, 1.0],
+             "genes": {"rouse": 0.4, "word_heat": 1.3, "curiosity_relief": 0.02, "recite": 0.5,
+                       "ear_hold": 2, "ear_echo": 5, "voice_hold": 1, "voice_gap": 1, "taught_by": "player"},
+             "take": 0.5, "temperature": None, "needs": [0.4, 0.2, 0.9, 0.5, 0.0], "tired": None,
+             "traces": 5, "mood": 0.99, "hand": True, "lifts": [57, 59, 71], "hits": {"42": 0.2, "71": 1.6},
+             "treats": [71],
+             "keeper": {"temper": "kind", "hand_every": 10 ** 9, "ask_every": [5, 9]}},
+    "made_plain": {"coding": "plain", "mode": "alone", "brain": "made", "moments": 24, "rooms": 2,
+                   "pending": 3, "arousal": False, "surprise": False, "without": ["heart", "recall"],
+                   "genes": {"rouse": 0.4, "repertoire": False, "ear_hold": 2, "ear_echo": 5,
+                             "voice_hold": 1, "voice_gap": 1},
+                   "take": None, "temperature": None, "needs": [0.4, 0.2, 0.9, 0.5, 0.0], "tired": None,
+                   "mood": 0.004, "hand": True, "lifts": [4],
+                   "keeper": {"temper": "kind", "hand_every": 10 ** 9}},
+}
+
+
+def digest(path: pathlib.Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fnv1a(data: bytes) -> str:
+    h = 0xCBF29CE484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016x}"
+
+
+def reference(root: pathlib.Path) -> dict:
+    import cadence
+
+    return {"files": {name: digest(root / name) for name in REFERENCE},
+            "spec_fnv1a": fnv1a((root / "spec" / "interface.json").read_bytes()),
+            "library": getattr(cadence, "__version__", "unknown"), "numpy": np.__version__}
+
+
+def weighted(row) -> float:
+    """The weighted sum of a row that both sides compute: weight k is 1 plus the fraction of
+    k times the golden ratio's fraction."""
+    x = np.asarray(row, dtype=float).ravel()
+    w = 1.0 + np.modf(np.arange(len(x)) * GOLDEN)[0]
+    return math.fsum((w * x).tolist())
+
+
+def single(values) -> np.ndarray:
+    """Numbers at the precision the physical room gives them."""
+    return np.asarray(values, dtype=np.float32).astype(np.float64)
+
+
+def hexed(values) -> str:
+    """Numbers that single precision holds, as the hex digits of their bytes."""
+    given = np.asarray(values, dtype=float).ravel()
+    small = given.astype("<f4")
+    if not np.array_equal(small.astype(float), given):
+        raise ValueError("a number does not fit single precision")
+    return small.tobytes().hex()
+
+
+class Columns:
+    """Named columns of numbers, written one after the other and compressed together."""
+
+    def __init__(self) -> None:
+        self.columns: dict[str, tuple[str, list]] = {}
+
+    def put(self, name: str, kind: str, values) -> None:
+        dtype = np.dtype(TYPES[kind][0])
+        given = np.atleast_1d(np.asarray(values)).ravel()
+        cast = given.astype(dtype)
+        if kind != "f64" and not np.array_equal(cast.astype(np.float64), given.astype(np.float64)):
+            raise ValueError(f"column {name}: a value does not fit {kind}")
+        held = self.columns.setdefault(name, (kind, []))
+        if held[0] != kind:
+            raise ValueError(f"column {name} is {held[0]}, not {kind}")
+        held[1].append(cast)
+
+    def pack(self, about: dict) -> bytes:
+        text = json.dumps(about, sort_keys=True).encode()
+        body = [struct.pack("<I", len(text)), text, struct.pack("<I", len(self.columns))]
+        for name, (kind, parts) in self.columns.items():
+            dtype, code = TYPES[kind]
+            data = np.ascontiguousarray(np.concatenate(parts).astype(dtype))
+            # the bytes of every number side by side: all first bytes, then all second bytes
+            planes = data.view(np.uint8).reshape(len(data), data.dtype.itemsize).T.tobytes()
+            body += [bytes([len(name)]), name.encode(), bytes([code]), struct.pack("<I", len(data)), planes]
+        return MAGIC + zlib.compress(b"".join(body), 9)
+
+
+class Drawn:
+    """A generator that keeps every even draw it gives."""
+
+    def __init__(self, rng: np.random.Generator) -> None:
+        self.rng, self.draws = rng, []
+
+    def random(self) -> float:
+        u = float(self.rng.random())
+        self.draws.append(u)
+        return u
+
+    def choice(self, items, p):
+        """One of `items` by the chances `p`: the library draws one even number and reads it
+        against the running sum of `p`. The draw is read back from a copy of the generator."""
+        twin = np.random.Generator(type(self.rng.bit_generator)())
+        twin.bit_generator.state = self.rng.bit_generator.state
+        picked = self.rng.choice(items, p=p)
+        u = float(twin.random())
+        running = np.asarray(p, dtype=float).cumsum()
+        running /= running[-1]
+        if int(np.asarray(items)[running.searchsorted(u, side="right")]) != int(picked):
+            raise RuntimeError("the draw of a word is not one even draw against the running sum")
+        if twin.bit_generator.state != self.rng.bit_generator.state:
+            raise RuntimeError("the draw of a word took more than one even draw")
+        self.draws.append(u)
+        return picked
+
+    def taken(self) -> list:
+        out, self.draws = self.draws, []
+        return out
+
+
+class Followed:
+    """A memory kept trace by trace with a repertoire, which writes down what it is told."""
+
+    def __init__(self) -> None:
+        self.told: list = []
+
+    def new(self) -> None:
+        self.told.append(-1)
+
+    def gone(self, k: int) -> None:
+        self.told.append(int(k))
+
+    def taken(self) -> list:
+        out, self.told = self.told, []
+        return out
+
+
+# -- the coding functions
+
+def coding(out: pathlib.Path) -> dict:
+    from contract import (EAR, LOOK, NEED_CENTRES, READINGS, SPEC, WORDS, adapted, along, around, bells,
+                          body_tuned, keyed, look_read, look_rows, made_up, near, rays_tuned, sounded, wrap)
+    from repertoire import Repertoire
+
+    rng = np.random.default_rng(20261222)
+    pi = float(np.pi)
+    case: dict = {}
+    angles = [0.0, 0.1, -0.1, pi, -pi, pi - 1e-12, -pi + 1e-12, 2.9, -3.1, 6.0, 2 * pi, -7.5, 1000.0,
+              -0.0] + [float(v) for v in rng.uniform(-10.0, 10.0, 12)]
+    case["wrap"] = [[a, wrap(a)] for a in angles]
+    case["around"] = [{"angle": a, "cells": n, "out": around(a, n).tolist()}
+                      for n in (8, 12) for a in angles[:10] + [float(v) for v in rng.uniform(-4.0, 4.0, 6)]]
+    spans = [(3, 0.0, 1.0), (4, 0.0, 1.0), (6, 0.0, 1.0), (3, -1.31, 1.31), (8, 0.0, 5.25)]
+    case["along"] = [{"value": v, "cells": n, "low": lo, "high": hi, "out": along(v, n, lo, hi).tolist()}
+                     for n, lo, hi in spans
+                     for v in [lo - 0.2, lo, hi, hi + 0.3] + [float(x) for x in rng.uniform(lo, hi, 6)]]
+    case["near"] = [{"distance": d, "cells": 8, "out": near(d).tolist()}
+                    for d in [0.0, 0.01, 0.06, 0.061, 0.1, 0.17, 0.29, 0.48, 0.81, 1.37, 2.3, 5.0, 10.0]
+                    + [float(x) for x in rng.uniform(0.0, 4.5, 8)]]
+    case["bells"] = [{"value": v, "out": bells(v, NEED_CENTRES, 1.0 / 3.0).tolist()}
+                     for v in [0.0, 1.0, 1.0 / 3.0, 2.0 / 3.0, 0.3, 0.6, 0.05, 0.95, -0.1, 1.2]
+                     + [float(x) for x in rng.uniform(0.0, 1.0, 10)]]
+    bodies = []
+    for k in range(12):
+        body = rng.uniform(0.0, 1.0, 16)
+        body[4:9] = rng.integers(0, 2, 5)
+        heading = rng.uniform(-pi, pi)
+        body[9], body[10] = 0.5 + 0.5 * np.sin(heading), 0.5 + 0.5 * np.cos(heading)
+        body[13], body[14], body[15] = rng.integers(0, 3) / 2.0, rng.integers(0, 3) / 2.0, float(rng.integers(0, 2))
+        bodies.append(single(body) if k % 2 else body)
+    case["body_tuned"] = [{"body": b.tolist(), "out": body_tuned(b).tolist()} for b in bodies]
+    case["rays_tuned"] = [{"rays": r.tolist(), "out": rays_tuned(r).tolist()}
+                          for r in [rng.uniform(0.0, 1.0, 16), single(rng.uniform(0.0, 1.0, 16)),
+                                    np.zeros(16), np.ones(16)]]
+    edge = 0.2 * math.sqrt(-2.0 * math.log(0.05))     # where a cell answers at the floor
+    looks = [rng.uniform(0.0, 1.0, 8), single(rng.uniform(0.0, 1.0, 8)), np.zeros(8), np.ones(8),
+             np.array([0.2, 0.4, 0.6, 0.8, 0.1, 0.3, 0.5, 0.7]),
+             np.array([-0.2, 1.3, edge + 1e-6, edge - 1e-6, 1.0 - edge - 1e-6, 0.4 + edge + 1e-6,
+                       0.4 - edge + 1e-6, 0.999])]
+    case["look_rows"] = [{"readings": look.tolist(),
+                          "out": [look_rows(look)[name][0].tolist() for name in READINGS]} for look in looks]
+    reads = [[None] * 8, [0, 1, 2, 3, 4, 5, 0, 1], [5, None, 3, None, 0, None, 2, 4]]
+    case["look_read"] = [{"values": units,
+                          "out": look_read({name: unit for name, unit in zip(READINGS, units)}).tolist()}
+                         for units in reads]
+    case["look_preferred"] = LOOK.codes[READINGS[0]].preferred[0].tolist()
+    case["round"] = [[v, int(round(v))] for v in [0.5, 1.5, 2.5, -0.5, -1.5, 0.49999999999999994, 1.0, 2.0, 0.0,
+                                                  11.5, 12.5, -11.5, 3.4999999, 5.9999]]
+    # the sum Python makes of plain numbers, as the mind sums a moment's pay
+    sums = [[], [0.25], [-0.0], [0.1] * 10, [1e16, 1.0, -1e16], [1.0, 1e100, 1.0, -1e100],
+            [0.5, 0.0, 0.3, 0.0125, -0.4, 0.07, -0.3], [2.0, 0.3, 1e-17, -0.6, 0.004, -0.3],
+            [1e-320, 1e-320, -1e-320], [0.1, 0.2, 0.3], [3.0, 1e-16, 1e-16, 1e-16, 1e-16]]
+    sums += [[float(v) for v in rng.normal(0.0, 10.0 ** rng.integers(-3, 4), int(rng.integers(2, 9)))]
+             for _ in range(12)]
+    case["py_sum"] = [{"values": values, "out": float(sum(values))} for values in sums]
+
+    about = json.loads((WORDS / "words.json").read_text())
+    table = np.fromfile(WORDS / "words.bin", dtype="<f4").reshape(
+        about["words"], about["takes"], about["width"]).astype(float)
+    takes = [table[w, t] for w, t in ((3, 0), (3, 1), (17, 0), (40, 2), (40, 3), (77, 5))]
+    level = single(np.tile(rng.uniform(-1.0, 1.0, EAR.bands), EAR.frames))    # one level a band: silence
+    frame = single(np.repeat(rng.uniform(-1.0, 1.0, EAR.frames), EAR.bands))  # one level a frame
+    noise = single(rng.normal(0.0, 1.0, EAR.width))
+    case["adapted"] = [{"code": hexed(c), "out": adapted(c)[0].tolist()}
+                       for c in [takes[0], np.zeros(EAR.width), level, noise]]
+    case["sounded"] = [{"code": hexed(c), "out": sounded(c)[0].tolist()}
+                       for c in [single(adapted(takes[3])[0]), np.zeros(EAR.width),
+                                 single(rng.normal(0.0, 2.0, EAR.width))]]
+    utterances = [single(rng.normal(0.0, 1.0, (24, EAR.bands))), single(rng.normal(0.0, 3.0, (7, EAR.bands))),
+                  single(rng.normal(0.0, 1.0, (1, EAR.bands))), np.full((5, EAR.bands), 0.25)]
+    case["ear_code"] = [{"frames": hexed(u), "out": EAR.code(u)[0].tolist()} for u in utterances]
+    seed = 11
+    normals = np.random.default_rng((seed, 6)).normal(size=(6, EAR.bands))
+    sound = made_up(np.random.default_rng((seed, 6)))
+    case["made_up"] = [{"normals": normals.ravel().tolist(), "out": sound.ravel().tolist()}]
+    case["call"] = {"normals": normals.ravel().tolist(), "out": adapted(EAR.code(sound))[0].tolist()}
+
+    # heard codes as the brain takes them, at the precision the page's ear gives a code
+    pool = [single(adapted(table[w, t])[0]) for w in (3, 17, 40, 77, 120) for t in (0, 1, 2)]
+    case["pool"] = [hexed(c) for c in pool]
+    case["keyed"] = [{"code": hexed(c), "out": keyed(c).tolist()}
+                     for c in [pool[0], pool[7], takes[2], np.zeros(EAR.width), level, frame]]
+    born = {k: SPEC["mind"]["repertoire"][k] for k in ("agree", "fade", "take", "most", "traces")}
+    scripts = []
+    for name, rules, length in (("small", {"agree": 0.75, "fade": 0.9, "take": 0.3, "most": 2, "traces": 3}, 90),
+                                ("born", born, 40),
+                                ("crowded", {"agree": 0.6, "fade": 0.9, "take": 0.01, "most": 1, "traces": 4}, 70)):
+        repertoire = Repertoire(EAR.width, 5, **rules)
+        repertoire.rng = drawn = Drawn(repertoire.rng)
+        follow = Followed()
+        repertoire.follow.append(follow)
+        steps = []
+        for _ in range(length):
+            which = int(rng.integers(len(pool)))
+            taken = bool(repertoire.hear(pool[which]))
+            steps.append({"op": "hear", "code": which, "taken": taken, "draws": drawn.taken(),
+                          "last": repertoire.last, "follow": follow.taken()})
+            if rng.random() < 0.4:
+                asked = int(rng.integers(len(pool)))
+                found = repertoire.of(pool[asked])
+                steps.append({"op": "of", "code": asked, "out": None if found is None else weighted(found)})
+            if rng.random() < 0.3:
+                word = repertoire.draw()
+                steps.append({"op": "draw", "out": None if word is None else weighted(word),
+                              "draws": drawn.taken()})
+            steps[-1]["depth"] = repertoire.depth.tolist()
+            steps[-1]["word"] = [bool(v) for v in repertoire.word]
+            steps[-1]["sums"] = [weighted(c) for c in repertoire.codes]
+            steps[-1]["keys"] = [weighted(c) for c in repertoire.keys]
+        scripts.append({"name": name, "rules": rules, "steps": steps, "heard": int(repertoire.heard),
+                        "words": int(repertoire.word.sum())})
+    case["repertoire"] = scripts
+    text = json.dumps(case).encode()
+    (out / "coding.json.z").write_bytes(zlib.compress(text, 9))
+    return {"file": "coding.json.z", "bytes": (out / "coding.json.z").stat().st_size,
+            "cases": {k: len(v) for k, v in case.items() if isinstance(v, list)},
+            "repertoire": [{"name": s["name"], "steps": len(s["steps"]), "words": s["words"]} for s in scripts]}
+
+
+# -- the memory of heard words
+
+class Scripted:
+    """A repertoire and a memory of heard words that go through a script. Each step is kept with
+    what the memory held after it; `met` counts the cases the script came through."""
+
+    MET = ("bound", "faded", "named", "gone", "gone_close", "gone_shift", "wanted", "reached", "shown", "taught")
+
+    def __init__(self, takes: list, seed: int, rules: dict) -> None:
+        import recall as memory
+        from contract import EAR
+        from repertoire import Repertoire
+
+        self.takes, self.rules = takes, rules
+        self.r = Repertoire(EAR.width, seed, **rules)
+        self.r.rng = self.drawn = Drawn(self.r.rng)
+        self.m = memory.Recall(self.r)
+        self.told_of = Followed()
+        self.r.follow.append(self.told_of)
+        self.steps: list = []
+        self.met = dict.fromkeys(self.MET, 0)
+        gone = self.m.gone
+
+        def went(k) -> None:
+            w = self.m.window
+            self.met["gone"] += 1
+            self.met["gone_close"] += int(w is not None and w["k"] == k)
+            self.met["gone_shift"] += int(w is not None and w["k"] > k)
+            gone(k)
+
+        self.m.gone = went
+
+    def hear(self, which: int, shown, near: list) -> None:
+        from contract import adapted
+
+        taken = bool(self.r.hear(adapted(self.takes[which]).reshape(-1)))
+        self.m.heard(shown, set(near))
+        self.told_of.taken()
+        self._after({"op": "hear", "take": which, "shown": shown, "near": near, "draws": self.drawn.taken(),
+                     "taken": taken, "last": self.r.last})
+
+    def forget(self) -> None:
+        self.m.forget()
+        self._after({"op": "forget"})
+
+    def teach(self, k: int, tape, hold: float, paid: int) -> None:
+        self.m.teach(k, tape, hold, paid)
+        self.met["taught"] += 1
+        self._after({"op": "teach", "k": k, "tape": np.asarray(tape).ravel().astype(int).tolist(), "hold": hold,
+                     "paid": paid})
+
+    def call(self, k: int, kind: int, tally: float) -> None:
+        self.m.call(k, kind, tally)
+        self.met["taught"] += 1
+        self._after({"op": "call", "k": k, "kind": kind, "tally": tally})
+
+    def live(self, answers, told: list, treat: bool, reached: bool, spoke: bool) -> None:
+        m = self.m
+        self.met["shown"] += int(bool(m.shown()["acts"]))
+        m.happened(set(told))
+        if treat:
+            m.treat()
+        sense = weighted(m.read())
+        self.met["wanted"] += int(m.wanted is not None)
+        self.met["reached"] += int(reached and m.wanted is not None)
+        m.moment(answers, reached, spoke)
+        self._after({"op": "live", "answers": [int(v) for v in answers], "events": told, "treat": treat,
+                     "reached": reached, "spoke": spoke, "sense": sense})
+
+    def _after(self, step: dict) -> None:
+        from contract import SLOTS
+
+        m = self.m
+        shown, w, followed = m.shown(), m.window, m.followed()
+        for did in ("bound", "faded", "named"):
+            self.met[did] += int(m.event == did)
+        step["after"] = [
+            DID[m.event], [shown["acts"].get(s, -1) for s in range(len(SLOTS))], int(shown["word"]),
+            None if m.wanted is None else [int(m.wanted[0]), int(m.wanted[1]), float(m.wanted[2])],
+            None if w is None else [int(w["k"]), len(w["answers"]), len(w["before"]),
+                                    int(w["shown"]), int(w["paid"]), int(w["reached"])],
+            followed, len(m.past), len(m.hold),
+            weighted(np.concatenate([m.tape.ravel(), m.hold, m.paid.astype(float), m.name.ravel()])),
+            weighted(m.read())]
+        m.event = None
+        self.steps.append(step)
+
+
+def word_memory(out: pathlib.Path) -> dict:
+    """The lines of `nursery/recall_check.py` with what each hears and what the memory holds
+    after it, windows of answers with their stretches and tricks, and a script of hearings,
+    moments and treats."""
+    import contextlib
+    import io
+    import re
+
+    import keeper
+    import recall as memory
+    import recall_check
+    from contract import EAR, KINDS, SLOTS, adapted
+    from repertoire import Repertoire
+
+    takes: list = []      # every take the lines hear, as the word table holds it
+    events: list = []     # what the memory held after a hearing, a treat, a silence, a tape read
+    own = (keeper.Words.take, recall_check.Life.__init__, recall_check.Life.hear, recall_check.Life.tape,
+           memory.Recall.treat, memory.Recall.forget)
+
+    def held(m) -> dict:
+        return {"event": m.event, "hold": m.hold.tolist(), "paid": [int(v) for v in m.paid],
+                "sum": weighted(m.tape), "names": weighted(m.name)}
+
+    def take(self, word):
+        given = own[0](self, word)
+        takes.append(given.reshape(-1).copy())
+        return given
+
+    def begun(self) -> None:
+        own[1](self)
+        self.repertoire.rng = Drawn(self.repertoire.rng)
+        events.append({"at": "life"})
+
+    def heard(self, word):
+        k = own[2](self, word)
+        r, m = self.repertoire, self.recall
+        shown, w = m.shown(), m.window
+        events.append({"at": "hear", "word": int(word), "take": len(takes) - 1, "draws": r.rng.taken(),
+                       "trace": int(k), "depth": r.depth.tolist(), "words": [bool(v) for v in r.word],
+                       "acts": [shown["acts"].get(s, -1) for s in range(len(SLOTS))],
+                       "wanted": None if m.wanted is None else [int(m.wanted[0]), int(m.wanted[1]), float(m.wanted[2])],
+                       "window": None if w is None else [int(w["k"]), len(w["before"]), bool(w["shown"])],
+                       **held(m)})
+        return k
+
+    def tape(self, k):
+        text = own[3](self, k)
+        m = self.recall
+        events.append({"at": "tape", "trace": int(k), "text": text, "tape": m.tape[k].ravel().tolist(),
+                       "bound": bool(m.bound(k)), **held(m)})
+        return text
+
+    def treated(self) -> None:
+        own[4](self)
+        events.append({"at": "treat", **held(self)})
+
+    def silent(self) -> None:
+        own[5](self)
+        events.append({"at": "forget", **held(self)})
+
+    (keeper.Words.take, recall_check.Life.__init__, recall_check.Life.hear, recall_check.Life.tape,
+     memory.Recall.treat, memory.Recall.forget) = take, begun, heard, tape, treated, silent
+    try:
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            failed = recall_check.main()
+    finally:
+        (keeper.Words.take, recall_check.Life.__init__, recall_check.Life.hear, recall_check.Life.tape,
+         memory.Recall.treat, memory.Recall.forget) = own
+    printed = [re.split(r" {2,}", line.rstrip()) for line in said.getvalue().splitlines() if line.strip()]
+    if failed or any(len(parts) != 4 or parts[3] != "ok" for parts in printed[:-1]) or len(printed[-1]) != 1:
+        raise RuntimeError("the reference's own lines of the word memory do not hold:\n" + said.getvalue())
+    lines = [dict(zip(("what", "wanted", "got"), parts)) for parts in printed[:-1]]
+
+    # windows of answers, and what a treat binds of them
+    rng = np.random.default_rng(20261223)
+
+    def window(length: int, lively: float) -> np.ndarray:
+        answers = np.tile(memory.RESTING, (length, 1))
+        for s, width in enumerate(SLOTS):
+            change = rng.random(length) < lively
+            answers[change, s] = rng.integers(width, size=int(change.sum()))
+        return answers
+
+    def marked(length: int, often: float) -> np.ndarray:
+        marks = np.full((length, len(SLOTS)), -1)
+        for s, width in enumerate(SLOTS):
+            change = rng.random(length) < often
+            marks[change, s] = rng.integers(width, size=int(change.sum()))
+        return marks
+
+    lengths = [0, 1, 3, 4, 5, 8, 11, 12, 23, 24, 25, 30] + [int(v) for v in rng.integers(1, 40, 12)]
+    windows = [window(n, float(rng.choice([0.1, 0.4, 0.9]))) for n in lengths]
+    stretches = [{"answers": w.tolist(), "out": memory.stretches(w).tolist()} for w in windows]
+    tricks = []
+    for n in [0, 1, 4, 7, 16, 22, 24, 25, 36, 52] + [int(v) for v in rng.integers(1, 53, 20)]:
+        answers, marks = window(n, 0.5), marked(n, float(rng.choice([0.0, 0.02, 0.1])))
+        tricks.append({"answers": answers.tolist(), "marks": marks.tolist(),
+                       "out": memory.trick(answers, marks).tolist()})
+
+    # a script by chance: hearings, moments, treats, silences and what a keeper lays, on a small
+    # repertoire
+    long = Scripted(takes, 9, {"agree": 0.75, "fade": 0.97, "take": 0.2, "most": 2, "traces": 4})
+    for _ in range(320):
+        u = float(rng.random())
+        if u < 0.08:
+            which = int(rng.integers(len(takes)))
+            shown = (3 + which) % len(KINDS) if rng.random() < 0.6 else None
+            long.hear(which, shown, sorted({int(k) for k in rng.integers(len(KINDS), size=int(rng.integers(0, 3)))}))
+        elif u < 0.10:
+            long.forget()
+        elif u < 0.13 and len(long.m.hold):
+            k = int(rng.integers(len(long.m.hold)))
+            if rng.random() < 0.5:
+                long.teach(k, keeper.tape_of(rng), float(rng.uniform(0.6, 1.0)), int(rng.integers(1, 16)))
+            else:
+                long.call(k, int(rng.integers(len(KINDS))), float(rng.uniform(0.4, 1.0)))
+        else:
+            answers = window(1, 0.25)[0]
+            acts = long.m.shown()["acts"]
+            if acts and rng.random() < 0.6:       # it does what the tape shows
+                answers = memory.RESTING.copy()
+                for s, answer in acts.items():
+                    answers[s] = answer
+            told = [e for e, chance in (("hopped", 0.1), ("took", 0.05), ("dropped", 0.05)) if rng.random() < chance]
+            if "took" in told and "dropped" in told:
+                told.remove("dropped")
+            treat = bool(rng.random() < 0.1)
+            long.live(answers, told, treat, bool(rng.random() < 0.08), bool(rng.random() < 0.08))
+
+    # a script by rule, on a repertoire of two traces that takes no word: a trace goes while its
+    # own word's window is open, then one below the trace of the open window
+    short = Scripted(takes, 9, {"agree": 0.75, "fade": 0.97, "take": 0.0, "most": 2, "traces": 2})
+    first, second, third, fourth = 0, 3, 6, 8     # takes of four words that are unlike each other
+    walk = memory.RESTING.copy()
+    walk[0] = 2
+    for which, moments in ((first, 2), (first, 1), (second, 2), (third, 2), (third, 1), (fourth, 3)):
+        short.hear(which, None, [])
+        for _ in range(moments):
+            short.live(walk, [], False, False, False)
+    short.live(walk, [], True, False, False)
+
+    # a script by rule at the bounds of the rules, on a repertoire that takes no word
+    edges = Scripted(takes, 9, {"agree": 0.75, "fade": 0.97, "take": 0.0, "most": 2, "traces": 4})
+    rule, hand, ball, box = memory.RULES, KINDS.index("hand"), KINDS.index("ball"), KINDS.index("box")
+    hop, turn, both = (memory.RESTING.copy() for _ in range(3))
+    hop[2], turn[1], both[2], both[4] = 1, 0, 1, 1
+
+    def taped(*rows) -> np.ndarray:
+        tape = np.zeros((memory.BINS, sum(SLOTS)))
+        for b, row in enumerate(rows):
+            tape[b, np.asarray(memory.STARTS) + np.asarray(row)] = 1.0
+        return tape
+
+    def edge(held: bool, what: str) -> None:
+        if not held:
+            raise RuntimeError(f"the script edges of the word memory does not meet: {what}")
+
+    # a word that holds neither acts nor a name wants the hand, and nothing with the hand in reach
+    edges.hear(first, None, [hand])
+    edge(edges.m.wanted is None, "a word wants nothing of the hand in reach")
+    edges.live(walk, [], False, False, False)
+    edges.hear(first, None, [ball])
+    edge(edges.m.wanted is not None and edges.m.wanted[0] == hand, "a word that holds nothing wants the hand")
+    edges.live(walk, [], False, False, False)
+    # a word that names a kind wants it, and nothing with a thing of the kind in reach
+    edges.call(0, ball, 0.9)
+    edges.hear(first, None, [ball])
+    edge(edges.m.wanted is None, "a word wants nothing of a named kind in reach")
+    edges.live(walk, [], False, False, False)
+    edges.hear(first, None, [box, hand])
+    edge(edges.m.wanted is not None and edges.m.wanted[0] == ball, "a word wants the kind it names")
+    edges.live(walk, [], False, False, False)
+    # a treat at the last moment of the pay window binds
+    edges.hear(second, None, [])
+    for _ in range(int(rule["pay_window"])):
+        edges.live(walk, [], False, False, False)
+    edge(not edges.m.bound(1) and len(edges.m.window["answers"]) == int(rule["pay_window"]), "a full pay window")
+    edges.live(walk, [], True, False, False)
+    edge(edges.m.bound(1) and edges.m.window is None, "a treat at the end of the pay window binds")
+    # under a shown tape the moments before the word are no part of the trick
+    for _ in range(3):
+        edges.live(turn, [], False, False, False)
+    edges.hear(second, None, [])
+    edge(edges.m.window["shown"] and len(edges.m.window["before"]) == int(rule["before"]), "a shown tape, moments before")
+    for _ in range(3):
+        edges.live(walk, [], False, False, False)
+    edges.live(walk, [], True, False, False)
+    edge(edges.m.paid[1] == 2, "a second paid window")
+    # a word paid often keeps the most hold the floor allows
+    edges.hear(third, None, [])
+    edges.teach(2, taped(hop), 0.62, 14)
+    edges.hear(third, None, [])
+    edges.live(hop, [], False, False, False)
+    edges.forget()
+    edge(edges.m.hold[2] == float(rule["floor_most"]), "a hold at the floor's most")
+    # a tape followed by half of its acts counts as followed
+    edges.teach(2, taped(both), 0.9, 2)
+    edges.hear(third, None, [])
+    edges.live(hop, [], False, False, False)
+    edge(edges.m.followed() == 0.5, "a tape followed by half")
+    edges.forget()
+    edge(abs(edges.m.hold[2] - 0.9 * float(rule["fade"])) < 1e-12, "a tape followed by half fades")
+
+    for name, script, wanted in (("long", long, [case for case in Scripted.MET if case != "gone_close"]),
+                                 ("short", short, ("gone_close", "gone_shift", "bound")),
+                                 ("edges", edges, ("bound", "faded", "wanted", "taught"))):
+        if not all(script.met[case] for case in wanted):
+            raise RuntimeError(f"the script {name} of the word memory leaves a case unmet: {script.met}")
+    scripts = [{"name": name, "rules": script.rules, "steps": script.steps, "met": script.met}
+               for name, script in (("long", long), ("short", short), ("edges", edges))]
+
+    record = {"lines": lines, "last": printed[-1][0], "takes": [hexed(t) for t in takes], "events": events,
+              "stretches": stretches, "tricks": tricks, "scripts": scripts}
+    (out / "recall.json.z").write_bytes(zlib.compress(json.dumps(record).encode(), 9))
+    return {"file": "recall.json.z", "bytes": (out / "recall.json.z").stat().st_size, "lines": len(lines),
+            "takes": len(takes), "events": len(events), "stretches": len(stretches), "tricks": len(tricks),
+            "scripts": [{"name": s["name"], "steps": len(s["steps"]), **s["met"]} for s in scripts]}
+
+
+# -- a made-up brain
+
+class Made:
+    """A brain of no learning, for the lives `made` and `made_plain`. A small brain's short life
+    leaves rules of the mind unmet: two things of one kind on the map, a thing held out of view
+    where the eye reports one, a surprise past the full one that neither the cap nor the boredom
+    hides, a gain past the full one, an arousal above the rouse. This brain answers every call
+    the mind makes so that each is met within a few moments.
+    Its map holds what the eye reports in seven ways by turns, and things of its own beside them;
+    its focus, its arousal, its gains and what its records say go through their cases by the
+    moment's number; its answers for the body are drawn. The brain is its own map (`space`).
+    The recorder tells it where the body stands and the place straight ahead of the head, a kind
+    for its focus to rest on (`look_at`) and the moments its body stays where it is (`still`)."""
+
+    CHANCES = ((0.15, 0.15, 0.7), (0.3, 0.4, 0.3), (0.9, 0.1), (0.4, 0.3, 0.3), (0.5, 0.5), (0.93, 0.07))
+    LEVELS = (0.0, 0.2, 0.39, 0.41, 0.8)        # the arousal, around the rouse of the life
+    SURPRISES = (0.0, 0.6, 2.9, 3.1, 5.5)       # around the full surprise
+    REACH = (0.0, 0.29, 0.31, 0.6)              # the focus from a thing, around the gene `near`
+    SAID_FROM = (None, "said", "said", "heard", "heard", "babble", None)
+    SPOTS = ((1.0, 0.8), (3.1, 2.3))            # where it holds two levers
+
+    def __init__(self, seed: int, coding_: str, plan: dict) -> None:
+        from cadence.space.map import Map
+        from contract import CELLS, KINDS, LOOK, PLANE, SENSES, TUNED
+
+        self.rng = np.random.default_rng((seed, 404))
+        at, self.senses = 0, {}     # the senses it was composed on, each with its place in a row
+        for name, width in (TUNED if coding_ == "tuned" else SENSES).items():
+            if name not in plan.get("without", ()):
+                self.senses[name] = slice(at, at + int(width))
+                at += int(width)
+        self.learner = types.SimpleNamespace(config=types.SimpleNamespace(temperature=0.25))
+        self.decision_id = plan.get("pending")
+        self.space = self
+        # the cells lie where the library's map lays them
+        self.centers = np.asarray(Map(PLANE, CELLS, units=len(KINDS), values=LOOK.widths).centers, dtype=float)
+        self.surprise = (types.SimpleNamespace(last=np.zeros((1, len(self.centers))))
+                         if plan.get("surprise", True) else None)
+        self.arousal = types.SimpleNamespace(level=0.0) if plan.get("arousal", True) else None
+        self.orienting = types.SimpleNamespace(gains=self.gains)
+        self.bound = types.SimpleNamespace(said_from=[None])
+        self.echoes = plan["genes"].get("repertoire", True)   # whether its records give back a heard sound
+        self.focus = None
+        self.kinds = len(KINDS)
+        self.held: list = []      # what the map holds at this moment
+        self.at = None            # the body's place, which the recorder tells
+        self.ahead = None         # a place straight ahead of the head, which the recorder tells
+        self.look_at = None       # a kind its focus rests on where the map holds one in view
+        self.pair = False         # whether it holds two things of unlike kinds where it holds the hand
+        self.unseen = False       # whether it holds the hand its focus rests on out of view
+        self.still = False        # whether the body stays where it is at this moment
+        self.ear = None           # the last sound on its ear
+        self.n = self.fresh = self.asked = 0
+
+    def retune(self, temperature: float) -> None:
+        self.learner.config.temperature = float(temperature)
+
+    # -- the map
+
+    def reset(self) -> None:
+        self.held, self.fresh = [], 0
+
+    def things(self) -> list:
+        return self.held
+
+    def moment(self, seen, lit) -> None:
+        from contract import KIND, READINGS
+
+        n, rng, held = self.n, self.rng, []
+        self.n, self.fresh = n + 1, self.fresh + 1
+        aim = (n + 1) % 6             # the focus: none at 0, far from every thing at 5
+        twice = n % 5 == 3            # the moments it holds one thing twice at one place
+
+        def step(length: float) -> np.ndarray:
+            angle = rng.uniform(0.0, 2.0 * np.pi)
+            return length * np.array([np.cos(angle), np.sin(angle)])
+
+        def hold(kind, place, state, since, values) -> None:
+            place = np.asarray(place, dtype=float)
+            near = np.argsort(np.linalg.norm(self.centers - place, axis=1), kind="stable")
+            cells = near[:1 + (n + len(held)) % 3]
+            held.append({"kind": int(kind), "place": place, "cells": cells, "pieces": [cells],
+                         "since": since, "state": state, "values": values})
+
+        # at a room's first moment the map holds nothing
+        for i, (kind, place, rows) in enumerate(seen if self.fresh > 1 else []):
+            place = np.asarray(place, dtype=float)
+            values = {name: int(np.argmax(rows[name])) for name in READINGS}
+            if (n + i) % 4 == 1:      # a reading the map holds nothing of
+                values[READINGS[(n + i) % len(READINGS)]] = None
+            way = (n + i) % 7
+            if way == 1:              # held beside the report, as near as one thing lies to its report
+                hold(kind, place + step(0.1), "seen", 0, values)
+            elif way == 2:            # held beside the report, farther than that
+                hold(kind, place + step(0.3), "seen", 0, values)
+            elif way == 3:            # held out of view where the eye reports it
+                hold(kind, place, "held", 3, values)
+            elif way == 6:            # held as another kind
+                hold((kind + 1) % self.kinds, place, "seen", 0, values)
+            else:
+                hold(kind, place, "seen", 0, values)
+            if way == 4:              # with a second of its kind out of view
+                hold(kind, place + step(rng.uniform(0.25, 0.9)), "held", 5, dict(values))
+            elif way == 5:            # with a second of its kind in view at its side
+                hold(kind, place + step(0.12), "seen", 0, dict(values))
+        if self.fresh > 1:
+            if self.fresh > 2:        # two levers out of view, in one order and the other by turns
+                for spot in self.SPOTS[::1 if n % 2 else -1]:
+                    hold(KIND["lever"], spot, "held", self.fresh, dict.fromkeys(READINGS, n % 6))
+            if twice and held:        # one thing twice at one place: in view, and held with another look
+                first = held[0]
+                held.append({**first, "values": dict.fromkeys(READINGS, 3),
+                             **({"state": "held", "since": 2} if first["state"] == "seen"
+                                else {"state": "seen", "since": 0})})
+            if aim in (0, 5) and self.ahead is not None:    # two things in view at one place ahead of the head
+                for unit in (1, 4):
+                    hold(KIND["mouse"], self.ahead, "seen", 0, dict.fromkeys(READINGS, unit))
+            if n % 7 == 3:            # a kind known with no place
+                held.append({"kind": KIND["radio"], "place": None, "cells": np.zeros(0, dtype=np.intp),
+                             "pieces": [], "since": None, "state": "not known where",
+                             "values": dict.fromkeys(READINGS)})
+            if n % 11 == 5 and self.at is not None:     # a thing where the body stands
+                hold(KIND["treat"], self.at.copy(), "held", 1, dict.fromkeys(READINGS, 2))
+            if n % 13 == 6:           # a place that no cell holds
+                hold(KIND["light"], np.array(self.SPOTS[0]) + 0.5, "held", 4, dict.fromkeys(READINGS, 1))
+                held[-1]["cells"] = held[-1]["cells"][:0]
+            hand = next((entry for entry in held if entry["kind"] == KIND["hand"] and entry["state"] == "seen"),
+                        None)
+            if self.pair and hand is not None:      # two things as near the hand as can be, the later kind first
+                for kind in sorted((KIND["bell"], KIND["mouse"]), reverse=True):
+                    hold(kind, hand["place"].copy(), "held", 2, dict.fromkeys(READINGS, 2))
+        self.held = held
+
+        placed = [entry for entry in held if entry["place"] is not None and len(entry["cells"])]
+        if aim == 0:
+            self.focus = None
+        else:                         # at a thing (the one held twice, where one is), beside it, or far
+            at = (np.array([9.0, 9.0]) if aim == 5 or not placed
+                  else placed[0 if twice else n % len(placed)]["place"] + step(self.REACH[aim - 1]))
+            self.focus = types.SimpleNamespace(place=at, held=1 + (7 * n) % 45,
+                                               salience=float(rng.uniform(0.0, 2.0)), sense="eyes")
+        shown = next((entry for entry in placed if entry["kind"] == self.look_at and entry["state"] == "seen"), None)
+        if shown is not None:         # the kind it was told to look at
+            self.focus = types.SimpleNamespace(place=shown["place"].copy(), held=1 + n % 30, salience=1.0,
+                                               sense="eyes")
+            if self.unseen and shown["kind"] == KIND["hand"]:     # held out of view where the eyes rest on it
+                shown["state"], shown["since"] = "held", 1
+        if self.surprise is not None:
+            last = np.zeros((1, len(self.centers)))
+            for j, entry in enumerate(placed[:2]):
+                most = self.SURPRISES[(n + j) % len(self.SURPRISES)]
+                last[0, entry["cells"]] = most * np.linspace(1.0, 0.5, len(entry["cells"]))
+            self.surprise.last = last
+        if self.arousal is not None:
+            self.arousal.level = self.LEVELS[n % len(self.LEVELS)]
+
+    # -- the orienting, the moment, the records
+
+    def gains(self, places) -> np.ndarray:
+        """A gain a place, from under one to past two: one answer for a place within a moment."""
+        places = np.asarray(places, dtype=float).reshape(-1, 2)
+        wave = np.sin(places @ np.array([12.9898, 78.233]) + self.n) * 43758.5453
+        return 0.5 + 3.0 * (wave - np.floor(wave))
+
+    def live(self, observation, reward=None, rest=None) -> np.ndarray:
+        rng = self.rng
+        ear = np.asarray(observation["ear"], dtype=float).reshape(-1)
+        if ear.any():
+            self.ear = ear.copy()
+        answers = np.array([rng.choice(len(chances), p=chances) for chances in self.CHANCES])
+        if self.still:                # stay, turn nowhere
+            answers[0], answers[1] = 1, 1
+        change = rng.random()
+        if self.focus is not None and change < 0.5:     # the focus is dropped, or held one moment more
+            kept = self.focus
+            self.focus = None if change < 0.2 else types.SimpleNamespace(
+                place=kept.place.copy(), held=kept.held + 1, salience=kept.salience, sense=kept.sense)
+        return answers
+
+    def say(self, observation) -> np.ndarray:
+        from contract import EAR
+
+        way, self.asked = self.asked % len(self.SAID_FROM), self.asked + 1
+        sound = np.zeros(EAR.width)
+        if way == 3 and self.echoes and self.ear is not None:     # a sound it heard
+            sound = 0.8 * self.ear
+        elif way not in (0, 2):       # a sound of a few bands; at 0 and 2 the records hold none
+            sound[self.rng.choice(EAR.width, 6, replace=False)] = self.rng.choice([-1.0, -0.5, 0.25, 0.75], 6)
+        self.bound.said_from = [] if way == 6 else [self.SAID_FROM[way]]
+        return sound[None]
+
+
+class Hand:
+    """A player's hand that moves by rule, for the lives of the made-up brain. It comes before
+    the eyes at the distances of a script, so that each rule of the heart is met in one pass: a
+    fright, a fast hand too soon after one, a hand that leaves, one that passes beside the body,
+    one that stops out of range, a hit with the hand close, a calm hand near the body before and
+    after the wait is over, a stroke and a treat. At the steps `point` it lies at a toy in view
+    and the made-up brain is told to look at that toy; at the steps `show` it lies there and the
+    brain is told to look at the hand, at `show` with `two` with two things of unlike kinds held
+    at the hand's own place, at `show` with `held` with the hand held out of view on its map.
+    The recorder says the word of what the hand showed as it shows it
+    and at set moments after (`word`). One step is taken after each moment and tells where the
+    hand is at the next."""
+
+    START = 2       # the moment of the first step
+    # what the hand does: `ahead` and `turned` with the metres from the body, `turned` with the
+    # radians off the head's direction as well, `creep` with the metres it moves toward the body
+    SCRIPT = (
+        ("ahead", 1.5), ("ahead", 0.45), ("ahead", 1.5), ("ahead", 0.45), ("none",), ("stroke",), ("treat",),
+        ("none",), ("none",), ("ahead", 1.3), ("ahead", 0.6), ("ahead", 0.25), ("ahead", 0.6), ("ahead", 0.17),
+        ("none",), ("point",), ("point",), ("point",), ("point",), ("none",), ("ahead", 0.5),
+        ("turned", 0.5, 0.6), ("ahead", 1.6), ("ahead", 0.85), ("none",), ("none",), ("ahead", 1.0),
+        ("ahead", 0.6), ("none",), ("point",), ("point",), ("point",), ("point",), ("point",), ("none",),
+        ("stroke",), ("treat",), ("none",), ("ahead", 0.6), ("keep",), ("keep",), ("keep",), ("creep", 0.04),
+        ("creep", 0.02), ("ahead", 0.8), ("ahead", 1.25), ("keep",), ("none",), ("show",), ("show", "held"),
+        ("show", "two"), ("show", "two"), ("none",))
+    PASSED = {27: 3}        # the moments the room is said to have run before the moment after a step
+    # the steps the body stays where it is at, so that the script's distances hold. After the
+    # last step no hand is in the room, and the body stays: what the hand showed last is kept
+    # for as long as the contract says, and for no moment more
+    STILL = frozenset([*range(-1, 4), *range(8, 14), *range(19, 24), *range(25, 28), *range(36, 70)])
+
+    # the word of a shown thing is said this many moments after the hand showed it, and once
+    # more at the last moment it counts (the contract's `name_before`)
+    SAID_AFTER = (0, 5)
+
+    def __init__(self) -> None:
+        self.at: np.ndarray | None = None
+        self.showed: int | None = None      # the kind the hand showed last
+        self.said: set = set()              # the words said of it, by the moments since
+
+    def still(self, t: int) -> bool:
+        return t - self.START in self.STILL
+
+    def word(self, pointed, moved: bool) -> str | None:
+        """Whether the word of the thing the hand showed is said after this moment, and when:
+        `once` as the hand shows it, `after` a few moments later, `last` at the last moment the
+        mind keeps what was shown, `late` a moment after that, `moved` after a change of room.
+        `pointed` is what the mind keeps of the showing."""
+        from contract import SPEC
+
+        last = int(SPEC["mind"]["recall"]["name_before"])
+        if pointed is None:
+            if self.showed is None:
+                return None
+            self.said = set()
+            return "moved" if moved else "late"
+        kind, since = int(pointed[0]), int(pointed[1])
+        if kind != self.showed or (since == 0 and self.said - {0}):     # another thing, or shown again
+            self.showed, self.said = kind, set()
+        if since in (*self.SAID_AFTER, last) and since not in self.said:
+            self.said.add(since)
+            return "once" if since == 0 else "last" if since == last else "after"
+        return None
+
+    def step(self, t: int, room, brain) -> int:
+        """The step after the moment `t`. Gives the moments the room is said to run before the
+        next one."""
+        from contract import KIND
+        from keeper import TOYS
+
+        number = t - self.START
+        do = self.SCRIPT[number] if 0 <= number < len(self.SCRIPT) else ("none",)
+        body, way = np.asarray(room.at, dtype=float), float(room.heading + room.head)
+        brain.look_at, brain.pair, brain.unseen = None, False, False
+        if do[0] in ("ahead", "turned"):
+            angle = way + (do[2] if do[0] == "turned" else 0.0)
+            self.at = body + do[1] * np.array([np.cos(angle), np.sin(angle)])
+        elif do[0] == "creep" and self.at is not None:
+            to = body - self.at
+            self.at = self.at + do[1] * to / max(float(np.linalg.norm(to)), 1e-9)
+        elif do[0] in ("point", "show"):
+            toys = [thing for thing in room.things.values() if thing.kind in TOYS and not thing.held]
+            toys = [thing for thing in toys if room.visible(thing.at[None])[0]]
+            if toys:
+                toy = min(toys, key=lambda thing: float(np.linalg.norm(thing.at - body)))
+                self.at = toy.at + np.array([0.05, 0.0])
+                brain.look_at = KIND[toy.kind] if do[0] == "point" else KIND["hand"]
+                brain.pair, brain.unseen = do[1:] == ("two",), do[1:] == ("held",)
+            else:
+                self.at = None
+        elif do[0] == "none":
+            self.at = None
+        elif do[0] in ("stroke", "treat"):
+            room.message(do[0])
+        room.message("hand", pos=None if self.at is None else self.at.copy())
+        return self.PASSED.get(number, 1)
+
+
+# -- a life
+
+def roomed(sensed, passed: int = 1):
+    """What the room sensed, at the precision the physical room gives it, after `passed`
+    moments of the room."""
+    for name in ("rays", "touch", "body", "needs", "since", "raw_needs"):
+        setattr(sensed, name, single(getattr(sensed, name)))
+    sensed.head = float(np.float32(sensed.head))
+    sensed.pay = {part: float(np.float32(value)) for part, value in sensed.pay.items()}
+    for thing in sensed.seen:
+        thing["place"], thing["look"] = single(thing["place"]), single(thing["look"])
+    sensed.passed = int(passed)
+    return sensed
+
+
+def life(out: pathlib.Path, name: str, a) -> dict:
+    """One life of the reference mind, written as `name`.life. The loop is the one of
+    `nursery/life.py`."""
+    from compose import compose
+    from contract import EAR, KIND, MOMENT, READINGS, SENSES, SLOTS, TUNED, adapted, look_rows, made_up
+    from flat import Flat
+    from keeper import Keeper
+    from mind import FRIGHT, PLAYERS_PAY, RULES, TRUST, Mind
+    from mother import Mother
+    from recall import NAMELESS
+
+    plan = LIVES[name]
+    led, coding_, genes = plan["mode"] == "led", plan["coding"], plan["genes"]
+    made = plan.get("brain") == "made"
+    seed = a.seed
+    moments = a.moments if a.moments else plan["moments"]
+    rows_every = plan.get("rows", a.rows_every)
+    room_every = -(-moments // plan["rooms"])
+    moves = set(plan["moves"]) if "moves" in plan else set(range(room_every, moments, room_every))
+    widths = TUNED if coding_ == "tuned" else SENSES
+    turns = plan.get("passed", [1])
+    lifts, hits, says = set(plan.get("lifts", ())), plan.get("hits", {}), plan.get("says", {})
+    treats = set(plan.get("treats", ()))
+    script = Hand() if plan.get("hand") else None
+
+    brain = Made(seed, coding_, plan) if made else compose(seed, "small", coding_)
+    if plan["temperature"] is not None:
+        brain.retune(temperature=plan["temperature"])
+    taken_senses = [sense for sense in widths if sense in brain.senses]
+
+    def furnished(number: int, needs):
+        room = Flat(seed + 1000 * number, day=30.0)
+        room.furnish(3)
+        room.need = np.array(needs, dtype=float)
+        if plan.get("handed"):
+            room.handed = plan["handed"][number % len(plan["handed"])]
+        return room
+
+    room = furnished(0, plan["needs"])
+    mind = Mind(brain, room, seed=seed, **genes)
+    if plan["take"] is not None:
+        mind.repertoire.take = plan["take"]
+    if plan.get("traces") is not None:
+        mind.repertoire.traces = int(plan["traces"])
+    pending = bool(mind.pending)
+    home = brain.space
+    cols = Columns()
+    tally = {"moments": 0, "hearings": 0, "taken": 0, "moves": 0, "rests": 0, "asleep": 0, "said": {},
+             "full_rows": 0, "paid_moments": 0, "curious_moments": 0, "focused": 0, "attended": 0,
+             "retunes": 0, "roused": 0, "say_sources": {}, "words_drawn": 0, "recite_draws": 0,
+             # moments that met: two things of one kind at unlike distances; the later of them the
+             # nearer; a thing where the body stands; an entry of the map with no place or no cell;
+             # a surprise past the full one; a gain past the full one; an arousal above the rouse
+             # with a word on the ear; the eyes on one of two things equally far
+             "twins": 0, "later_nearer": 0, "at_body": 0, "unplaced": 0, "past_surprise": 0,
+             "past_gain": 0, "above_rouse": 0, "equal": 0, "hands": [],
+             # the heart. Moments with the hand in view; frights; a hand fast toward the body and
+             # near it too soon after a fright; one fast toward it that stops out of range; one
+             # fast beside it; one that is fast over one moment and not over those the room ran;
+             # a fright at the first moment one may come again. Then a calm hand near the body:
+             # counted; too soon after a fright; out of range; near and not calm; at the first
+             # moment it counts again. A hit with the hand close, a hit with it elsewhere, the
+             # events, moments the mood stood at an end of its range, moments of more than one
+             # moment of the room with the hand in view at both ends
+             "hand_seen": 0, "frights": 0, "fright_early": 0, "fright_far": 0, "beside": 0, "slowed": 0,
+             "fright_tie": 0, "company": 0, "company_early": 0, "company_far": 0, "company_fast": 0,
+             "company_tie": 0, "company_leaving": 0, "hurt": 0, "hit_far": 0, "hit_between": 0,
+             "events": dict.fromkeys(EVENTS, 0), "mood_end": 0,
+             "passed_over": 0,
+             # the hand takes the body off the floor: moments the room told of it; a fright of
+             # it alone; one sooner after a fright than a fast hand frightens; one at the moment
+             # of a fast hand's fright; a lift at a trust that takes no fright of it; a lift at
+             # the trust the contract names
+             "lifts": 0, "lift_fright": 0, "lift_early": 0, "lift_both": 0, "lift_calm": 0, "lift_tie": 0,
+             # the pay the brain learns from: moments the player's parts are another number
+             # than the total, so that the gene `taught_by` decides it; with that gene at
+             # "player", moments more than one of those parts paid and moments their sum is
+             # another number than the parts added one after another. Then the moments the total
+             # is another number than its parts added one after another
+             "taught_apart": 0, "taught_parts": 0, "taught_carried": 0, "total_carried": 0,
+             # the memory of heard words. What a keeper laid; what the memory did, as the view
+             # tells it; moments a word wanted a thing, wanted the hand, and reached what it
+             # wanted; moments the sense showed acts; traces that went, with a word's window
+             # moved down or closed by it; what each treat met. Then the hand that shows a
+             # thing: moments the mind held what was shown; words the recorder said of it at
+             # once, a few moments after, at the last moment it counts, a moment too late and
+             # after a change of room, each with the hearings among them that named the thing;
+             # and hearings with another word on the ear
+             "laid": 0, "bound": 0, "faded": 0, "named": 0, "wanted": 0, "wanted_hand": 0, "reached": 0,
+             "shown": 0, "gone": 0, "gone_shift": 0, "gone_close": 0, "treat_met": {},
+             "pointed": 0, "said_of": {}, "named_of": {}, "over_a_word": 0,
+             # moments the eyes rested on the hand itself: all; those at which the hand showed
+             # a thing; those with the hand held out of view and a thing within its range; those
+             # with no thing it could show within range; those with more than one; those with
+             # two of unlike kinds as near as each other and nearest
+             "on_hand": 0, "hand_shows": 0, "hand_unseen": 0, "hand_alone": 0, "hand_choice": 0,
+             "hand_tie": 0}
+
+    # the mind's chance, and the numbers its call was drawn on
+    mind.rng = own = Drawn(mind.rng)
+    mind.repertoire.rng = words = Drawn(mind.repertoire.rng)
+    normals = np.random.default_rng((seed, 6)).normal(size=(6, EAR.bands))
+    if not np.array_equal(adapted(EAR.code(made_up(np.random.default_rng((seed, 6))))), mind.call):
+        raise RuntimeError("the call is not the made-up sound of the seed")
+    cols.put("call_normals", "f64", normals)
+    cols.put("call", "f64", mind.call)
+    if plan.get("trust") is not None:
+        mind.trust = float(plan["trust"])
+    if plan.get("mood") is not None:
+        mind.mood = float(plan["mood"])
+
+    heard_codes: list = []        # the code of each hearing as the brain takes it
+    said_codes: list = []         # the code of each utterance
+    told: dict = {}               # what the mind told the room at this moment
+    calls: dict = {}              # the calls on the brain in `decide`
+
+    def watch(room):
+        set_head, curiosity = room.set_head, room.curiosity
+
+        def head(bearing):
+            told["head"] = float(bearing)
+            set_head(bearing)
+
+        def curious(amount):
+            told["curiosity"] = float(amount)
+            curiosity(amount)
+
+        room.set_head, room.curiosity = head, curious
+
+    def kept() -> None:
+        """The repertoire after a hearing."""
+        r = mind.repertoire
+        cols.put("rep_n", "u8", len(r.codes))
+        cols.put("rep_heard", "i32", r.heard)
+        cols.put("rep_last", "i8", -1 if r.last is None else r.last)
+        cols.put("rep_depth", "f64", r.depth)
+        cols.put("rep_word", "u8", r.word.astype(int))
+        cols.put("rep_sum", "f64", [weighted(c) for c in r.codes])
+        cols.put("rep_key", "f64", [weighted(c) for c in r.keys])
+
+    def marks_of(lived) -> int:
+        """One number of the answers and the marked acts of some moments."""
+        return sum((i + 1) * (s + 2) * (3 * (int(answers[s]) + 1) + 11 * (int(marks[s]) + 1))
+                   for i, (answers, marks) in enumerate(lived) for s in range(len(SLOTS)))
+
+    def remembered(event, every: bool) -> None:
+        """The memory of heard words: what it did (`event`), what its sense shows, the word on
+        the ear and what it wants, and what it keeps (trace by trace where `every`)."""
+        m = mind.recall
+        shown, wanted, w = m.shown(), m.wanted, m.window
+        cols.put("rc_event", "u8", DID[event])
+        cols.put("rc_acts", "i8", [shown["acts"].get(s, -1) for s in range(len(SLOTS))])
+        cols.put("rc_word", "u8", int(shown["word"]))
+        cols.put("rc_wanted", "i8", -1 if wanted is None else wanted[0])
+        if wanted is not None:
+            cols.put("rc_left", "i32", wanted[1])
+            cols.put("rc_tally", "f64", wanted[2])
+        cols.put("rc_window", "i8", -1 if w is None else w["k"])
+        if w is not None:
+            followed = m.followed()
+            cols.put("rc_rows", "u8", len(w["answers"]))
+            cols.put("rc_before", "u8", len(w["before"]))
+            cols.put("rc_flags", "u8", int(w["shown"]) | int(w["paid"]) << 1 | int(w["reached"]) << 2
+                     | int(followed is not None) << 3)
+            cols.put("rc_followed", "f64", 0.0 if followed is None else followed)
+            cols.put("rc_marks", "i32", [marks_of(zip(w["answers"], w["marks"])), marks_of(w["before"])])
+        cols.put("rc_past", "u8", len(m.past))
+        cols.put("rc_past_marks", "i32", marks_of(m.past))
+        cols.put("rc_n", "u8", len(m.hold))
+        cols.put("rc_all", "f64", weighted(np.concatenate(
+            [m.tape.ravel(), m.hold, m.paid.astype(float), m.name.ravel()])))
+        cols.put("rc_every", "u8", int(every))
+        if every:
+            for k in range(len(m.hold)):
+                cols.put("rc_tape", "f64", weighted(m.tape[k]))
+                cols.put("rc_hold", "f64", m.hold[k])
+                cols.put("rc_paid", "i32", m.paid[k])
+                cols.put("rc_name", "f64", weighted(m.name[k]))
+
+    hear, inside = mind.hear, {"hear": False}
+
+    def hearing(code):
+        code = np.asarray(code, dtype=float).reshape(-1)
+        inside["hear"] = True
+        try:
+            taken = bool(hear(code))
+        finally:
+            inside["hear"] = False
+        cols.put("tag", "u8", T_HEAR)
+        cols.put("hear_code", "f32", code)
+        cols.put("hear_taken", "u8", int(taken))
+        draws = words.taken()
+        cols.put("hear_draws_n", "u8", len(draws))
+        cols.put("hear_draws", "f64", draws)
+        cols.put("hear_sum", "f64", weighted(mind.heard[0]))
+        heard_codes.append(mind.heard[0].reshape(-1).copy())
+        kept()
+        remembered(mind.recall.event, True)
+        tally["hearings"] += 1
+        tally["taken"] += int(taken)
+        return taken
+
+    mind.hear = hearing
+
+    # what a keeper lays into the memory: a sound for the repertoire, then a tape or a name
+    laid: dict = {}
+    heard_by, teach, call = mind.repertoire.hear, mind.recall.teach, mind.recall.call
+
+    def lain(code):
+        if inside["hear"]:
+            return heard_by(code)
+        code = single(np.asarray(code, dtype=float).reshape(-1))    # at the precision of a heard code
+        taken = bool(heard_by(code))
+        laid.update(code=code, taken=taken, draws=words.taken())
+        return taken
+
+    def lay(k: int, tape=None, hold=None, paid=None, kind=None, tally_=None) -> None:
+        if not laid or mind.repertoire.last != k:
+            raise RuntimeError("a keeper lays a tape or a name on the trace of the sound it laid")
+        cols.put("tag", "u8", T_LAY)
+        cols.put("lay_code", "f32", laid["code"])
+        cols.put("lay_taken", "u8", int(laid["taken"]))
+        cols.put("lay_draws_n", "u8", len(laid["draws"]))
+        cols.put("lay_draws", "f64", laid["draws"])
+        cols.put("lay_k", "u8", k)
+        cols.put("lay_named", "u8", int(tape is None))
+        if tape is None:
+            cols.put("lay_kind", "u8", kind)
+            cols.put("lay_tally", "f64", tally_)
+        else:
+            cols.put("lay_tape", "u8", np.asarray(tape, dtype=float).ravel())
+            cols.put("lay_hold", "f64", hold)
+            cols.put("lay_paid", "i32", paid)
+        kept()
+        remembered(mind.recall.event, True)
+        laid.clear()
+        tally["laid"] += 1
+
+    def tape_laid(k, tape, hold, paid) -> None:
+        teach(k, tape, hold, paid)
+        lay(int(k), tape=tape, hold=float(hold), paid=int(paid))
+
+    def called(k, kind, tally_=1.0) -> None:
+        call(k, kind, tally_)
+        lay(int(k), kind=int(kind), tally_=float(tally_))
+
+    mind.repertoire.hear, mind.recall.teach, mind.recall.call = lain, tape_laid, called
+
+    # what the tally counts of the memory
+    gone, treat = mind.recall.gone, mind.recall.treat
+
+    def went(k) -> None:
+        w = mind.recall.window
+        tally["gone"] += 1
+        tally["gone_close"] += int(w is not None and w["k"] == k)
+        tally["gone_shift"] += int(w is not None and w["k"] > k)
+        gone(k)
+
+    def treated() -> None:
+        m = mind.recall
+        w = m.window
+        if w is None:
+            met = "no word on the ear"
+        elif w["paid"]:
+            met = "a window paid before"
+        elif not w["answers"]:
+            met = "no moment since the word"
+        elif len(w["answers"]) > m.rule["pay_window"]:
+            met = "a late treat"
+        elif m.named(w["k"]) is not None:
+            met = "a word that names a kind"
+        elif w["reached"]:
+            met = "the wanted thing reached"
+        else:
+            acts = any((marks >= 0).any() for marks in w["marks"])
+            met = ("bound: " + ("the first window" if not m.bound(w["k"]) else "a later window") + ", "
+                   + ("marked acts" if acts else "the way it moved" if w["shown"]
+                      else "the way it moved, from ahead of the word"))
+        tally["treat_met"][met] = tally["treat_met"].get(met, 0) + 1
+        treat()
+
+    mind.recall.gone, mind.recall.treat = went, treated
+
+    heat, retune, live, say = mind._heat, brain.retune, brain.live, brain.say
+
+    def heated():
+        calls["arousal"] = None if brain.arousal is None else float(brain.arousal.level)
+        heat()
+        calls["roused"] = None if brain.arousal is None else float(brain.arousal.level)
+
+    def retuned(**settings):
+        if list(settings) != ["temperature"]:
+            raise RuntimeError("the mind retunes the temperature alone")
+        calls.setdefault("retune", []).append(float(settings["temperature"]))
+        return retune(**settings)
+
+    def lived(observation, reward=None, rest=None):
+        calls["reward"], calls["rest"] = (None if reward is None else float(reward[0])), bool(rest)
+        return live(observation, reward=reward, rest=rest)
+
+    def spoken(observation):
+        sound = np.asarray(say(observation), dtype=float).reshape(-1)
+        calls["say"] = (sound.copy(), (list(getattr(brain.bound, "said_from", [])) or [None])[0])
+        return sound
+
+    mind._heat, brain.retune, brain.live, brain.say = heated, retuned, lived, spoken
+
+    def move(room):
+        watch(room)
+        mind.move(room)
+        cols.put("tag", "u8", T_MOVE)
+        cols.put("room_handed", "f64", room.handed)
+        remembered(mind.recall.event, False)
+        tally["moves"] += 1
+        tally["hands"].append(float(room.handed))
+
+    def focus_of(focus):
+        return None if focus is None else (np.asarray(focus.place[:2], dtype=float), int(focus.held),
+                                           float(focus.salience))
+
+    move(room)
+    mother = Mother(seed)
+    keeper = Keeper(room, mind, seed, **plan["keeper"])
+    sensed = roomed(room.moment())
+    started = time.perf_counter()
+    moved = False       # whether the room changed at this moment
+    for t in range(moments):
+        if t in moves:      # another room; the needs go along
+            moved = True
+            room = furnished(tally["moves"], sensed.raw_needs)
+            if plan["tired"] is not None and tally["moves"] == 1:
+                room.need[1] = max(room.need[1], plan["tired"])
+            move(room)
+            keeper.room = room
+            keeper.hand, keeper.coming, keeper.stroking = None, 0, 0
+            keeper.doing = keeper.toy = keeper.asked = None
+            if script is not None:
+                script.at = None
+            sensed = roomed(room.moment())
+        told.clear()
+        calls.clear()
+        saying_before = mind.saying
+        if made:    # where the body stands, and a place 0.4 m straight ahead of the head
+            brain.at, heading_ = mind._pose(sensed.body)
+            turned = heading_ + room.handed * sensed.head
+            brain.ahead = brain.at + 0.4 * np.array([np.cos(turned), np.sin(turned)])
+            brain.still = script is not None and script.still(t)
+        if t in lifts:      # the hand takes the body off the floor
+            sensed.events = [*sensed.events, {"e": "lifted", "id": 0, "v": 0.4}]
+        if str(t) in hits:  # the body runs into a thing
+            sensed.events = [*sensed.events, {"e": "hit", "id": 0, "v": 1.0}]
+            sensed.pay["hit"] = float(np.float32(sensed.pay["hit"] - hits[str(t)]))
+        names = {event["e"] for event in sensed.events}
+        if {"took", "dropped"} <= names:
+            raise RuntimeError("the room tells of a take and a let go in one moment")
+        was = None if mind.hand_at is None else np.array(mind.hand_at, dtype=float)
+        trusted = float(mind.trust)
+        since = mind.since_fright + 1
+        mind.sense(sensed)
+        observation, pay, total, rest, thing, at, heading, taught = mind.now
+        things, (attended, focused) = mind.things, mind.attended
+        focus = focus_of(brain.focus)
+        surprise = getattr(home, "surprise", None)
+        full = t % rows_every == 0 or bool(rest)
+        fright = "fright" in pay
+
+        flags = 0
+        cols.put("tag", "u8", T_MOMENT)
+        for field in ("rays", "touch", "body", "needs", "since", "raw_needs"):
+            cols.put(field, "f32", getattr(sensed, field))
+        cols.put("head", "f32", sensed.head)
+        if list(sensed.pay) != ["meal", "treat", "stroke", "sleep", "hit"]:
+            raise RuntimeError("the room's pay has other parts")
+        cols.put("pay", "f32", [sensed.pay[part] for part in ("meal", "treat", "stroke", "sleep", "hit")])
+        cols.put("events", "u8", sum(1 << k for k, event in enumerate(EVENTS) if event in names))
+        cols.put("passed", "u8", sensed.passed)
+        for event in EVENTS:
+            tally["events"][event] += int(event in names)
+        cols.put("seen_n", "u8", len(sensed.seen))
+        for s in sensed.seen:
+            cols.put("seen_kind", "u8", s["kind"])
+            cols.put("seen_place", "f32", s["place"])
+            cols.put("seen_look", "f32", s["look"])
+        # what the mind hands the map of the things in view: each look on tuned cells
+        cols.put("sum_seen", "f64", weighted(np.concatenate(
+            [look_rows(s["look"])[r][0] for s in sensed.seen for r in READINGS]) if sensed.seen else []))
+        lit = np.asarray(sensed.lit, dtype=bool)
+        if len(lit) != len(home.centers):
+            raise RuntimeError("the room answers for other places than the map's cells")
+        cols.put("lit", "u8", np.packbits(lit, bitorder="little"))
+
+        # the map after its moment, as the mind read it
+        held = home.things()
+        cols.put("map_n", "u8", len(held))
+        for entry in held:
+            placed = entry.get("place") is not None
+            cols.put("map_kind", "u8", entry["kind"])
+            cols.put("map_placed", "u8", int(placed))
+            if placed:
+                cols.put("map_place", "f64", entry["place"])
+            cols.put("map_since", "i32", -1 if entry["since"] is None else entry["since"])
+            cols.put("map_seen", "u8", int(entry["state"] == "seen"))
+            values = entry.get("values") or {}
+            cols.put("map_values", "i8", [-1 if values.get(r) is None else int(values[r]) for r in READINGS])
+            cols.put("map_cells_n", "u16", len(entry["cells"]))
+            cols.put("map_cells", "u16", np.asarray(entry["cells"], dtype=int))
+        read = [e for e in held if e.get("place") is not None and len(e["cells"])]
+        if len(read) != len(things) or any(e["kind"] != t_["kind"] or not np.array_equal(e["place"], t_["place"])
+                                           for e, t_ in zip(read, things)):
+            raise RuntimeError("the map read again is not the map the mind read")
+        apart: dict = {}
+        for item in things:
+            apart.setdefault(item["kind"], []).append(item["distance"])
+        tally["twins"] += int(any(len(set(far)) > 1 for far in apart.values()))
+        tally["later_nearer"] += int(any(min(far) < far[0] for far in apart.values()))
+        tally["at_body"] += int(any(item["distance"] < 1e-9 for item in things))
+        tally["unplaced"] += int(len(read) != len(held))
+        if surprise is not None:
+            flags |= 1 << F_SURPRISE
+            last = np.asarray(surprise.last[0], dtype=float)
+            cells = sorted({int(c) for t_ in things for c in t_["cells"] if last[int(c)] != 0.0})
+            sparse = np.zeros_like(last)
+            sparse[cells] = last[cells]
+            surprise.last, whole = sparse[None], surprise.last
+            same = mind._curiosity(things)
+            surprise.last = whole
+            if same != mind._curiosity(things):
+                raise RuntimeError("the surprise at the things' cells does not give the curiosity")
+            tally["past_surprise"] += int(bool(cells) and float(last[cells].max()) > 3.0)
+            cols.put("sur_n", "u16", len(cells))
+            cols.put("sur_cell", "u16", cells)
+            cols.put("sur_value", "f64", last[cells])
+        if focus is not None:
+            flags |= 1 << F_FOCUS
+            cols.put("focus_place", "f64", focus[0])
+            cols.put("focus_held", "i32", focus[1])
+            cols.put("focus_salience", "f64", focus[2])
+            tally["focused"] += 1
+        if coding_ == "plain" and mind.gene["ring"] and things:
+            flags |= 1 << F_GAINS
+            gains = np.asarray(brain.orienting.gains(np.array([t_["place"] for t_ in things])), dtype=float)
+            tally["past_gain"] += int(bool((gains > 2.0).any()))
+            cols.put("gains_n", "u8", len(gains))
+            cols.put("gains", "f64", gains)
+
+        # what the reference mind made of the moment
+        cols.put("read_n", "u8", len(things))
+        for item in things:
+            cols.put("read_kind", "u8", item["kind"])
+            cols.put("read_seen", "u8", int(item["seen"]))
+            cols.put("read_since", "i32", item["since"])
+            if full:
+                cols.put("read_bearing", "f64", item["bearing"])
+                cols.put("read_distance", "f64", item["distance"])
+                cols.put("read_look", "f64", item["look"])
+        cols.put("read_sum", "f64", weighted(np.concatenate(
+            [np.concatenate([[item["bearing"], item["distance"]], item["look"]]) for item in things])
+            if things else []))
+        cols.put("attended", "i8", -1 if attended is None else next(
+            k for k, item in enumerate(things) if item is attended))
+        cols.put("focused", "u8", int(focused))
+        tally["attended"] += int(attended is not None)
+        tally["equal"] += int(attended is not None and sum(
+            item["distance"] == attended["distance"] and item["bearing"] == attended["bearing"]
+            for item in things) > 1)
+        if set(told) != {"head", "curiosity"}:
+            raise RuntimeError("the mind told the room no head or no curiosity")
+        parts = ["meal", "treat", "stroke", "sleep", "hit", "curiosity"] + ["fright"] * fright
+        if told["curiosity"] != pay["curiosity"] or list(pay) != parts or (
+                fright and pay["fright"] != FRIGHT["pay"]):
+            raise RuntimeError("the pay has other parts, or the curiosity told the room is not its part")
+        cols.put("head_to", "f64", told["head"])
+        cols.put("curiosity", "f64", pay["curiosity"])
+        cols.put("total", "f64", total)
+        # the pay the brain learns from: the total, or what its player did to it alone
+        players = [float(pay.get(part, 0.0)) for part in PLAYERS_PAY]
+        by_player = float(sum(players))
+        player = mind.gene["taught_by"] == "player"
+        if taught != (by_player if player else total):
+            raise RuntimeError("the pay the brain learns from is not the one its gene names")
+        cols.put("taught", "f64", taught)
+        tally["taught_apart"] += int(by_player != total)
+        tally["taught_parts"] += int(player and sum(part != 0.0 for part in players) > 1)
+        tally["taught_carried"] += int(player and taught != players[0] + players[1] + players[2] + players[3])
+        plain = 0.0
+        for part in pay.values():
+            plain += float(part)
+        tally["total_carried"] += int(total != plain)
+        cols.put("asleep_for", "u16", mind.asleep_for)
+        tally["paid_moments"] += int(any(sensed.pay.values()))
+        tally["curious_moments"] += int(pay["curiosity"] > 0.0)
+        tally["asleep"] += int(mind.asleep_for > 0)
+
+        # what the hand showed, and the moments since
+        cols.put("pointed", "i8", -1 if mind.pointed is None else mind.pointed[0])
+        if mind.pointed is not None:
+            cols.put("pointed_for", "u8", mind.pointed[1])
+            tally["pointed"] += 1
+        eyed = mind.attended[0]
+        if eyed is not None and eyed["kind"] == KIND["hand"]:
+            by = sorted((float(np.linalg.norm(item["place"] - eyed["place"])), int(item["kind"]))
+                        for item in things if item["kind"] not in NAMELESS)
+            by = [pair for pair in by if pair[0] <= float(RULES["recall"]["show_range"])]
+            tally["on_hand"] += 1
+            tally["hand_unseen"] += int(not eyed["seen"] and bool(by))
+            by = by if eyed["seen"] else []
+            tally["hand_alone"] += int(bool(eyed["seen"]) and not by)
+            tally["hand_shows"] += int(bool(by))
+            tally["hand_choice"] += int(len(by) > 1)
+            tally["hand_tie"] += int(len(by) > 1 and by[0][0] == by[1][0] and by[0][1] != by[1][1])
+            if (by[0][1] if by else None) != (mind.pointed[0] if mind.pointed and not mind.pointed[1] else None):
+                raise RuntimeError("the hand the eyes rest on shows another thing than the nearest")
+
+        # the heart
+        cols.put("mood", "f64", mind.mood)
+        cols.put("trust", "f64", mind.trust)
+        cols.put("since_fright", "i32", mind.since_fright)
+        tally["mood_end"] += int(mind.mood in (0.0, 1.0))
+        if fright:
+            flags |= 1 << F_FRIGHT
+            tally["frights"] += 1
+        if mind.reached:
+            flags |= 1 << F_REACHED
+        if mind.hand_at is not None:
+            flags |= 1 << F_HAND
+            cols.put("hand_at", "f32", mind.hand_at)
+        shown_hand = next((s for s in sensed.seen if s["kind"] == KIND["hand"]), None)
+        close = rushed = False
+        lifted = "lifted" in names
+        taken_up = lifted and trusted < FRIGHT["lift_trust"]
+        if (shown_hand is None) != (mind.hand_at is None):
+            raise RuntimeError("the mind keeps the hand's place where the eyes report none")
+        if shown_hand is not None:      # the cases of the heart's rules, for the tally
+            tally["hand_seen"] += 1
+            place = np.asarray(shown_hand["place"], dtype=float)
+            far = float(np.linalg.norm(place - at))
+            close = far < TRUST["hurt_range"]
+            if was is not None:
+                ran = max(1, int(sensed.passed))
+                step, to = place - was, at - was
+                speed = float(np.linalg.norm(step)) / (MOMENT * ran)
+                nearing = float(step @ to) / max(float(np.linalg.norm(to)), 1e-9) / (MOMENT * ran)
+                fast, by, due = nearing > FRIGHT["speed"], far < FRIGHT["range"], since >= FRIGHT["every"]
+                rushed = bool(fast and by and due)
+                tally["fright_early"] += int(fast and by and not due)
+                tally["fright_far"] += int(fast and due and not by)
+                tally["beside"] += int(not fast and speed > FRIGHT["speed"] and by and due)
+                tally["slowed"] += int(not fast and by and due and nearing * ran > FRIGHT["speed"])
+                tally["fright_tie"] += int(rushed and since == FRIGHT["every"])
+                slow, by, calm = speed < TRUST["slow"], far < TRUST["company_range"], since >= TRUST["calm_after"]
+                tally["company"] += int(slow and by and calm)
+                tally["company_early"] += int(slow and by and not calm)
+                tally["company_far"] += int(slow and calm and not by)
+                tally["company_fast"] += int(by and calm and not slow)
+                tally["company_tie"] += int(slow and by and since == TRUST["calm_after"])
+                tally["company_leaving"] += int(by and calm and not slow and nearing < TRUST["slow"])
+                tally["passed_over"] += int(ran > 1)
+        if (rushed or taken_up) != fright:
+            raise RuntimeError("the recorder reads the fright's rule otherwise than the mind")
+        tally["lifts"] += int(lifted)
+        tally["lift_fright"] += int(taken_up and not rushed)
+        tally["lift_early"] += int(taken_up and not rushed and since < FRIGHT["every"])
+        tally["lift_both"] += int(taken_up and rushed)
+        tally["lift_calm"] += int(lifted and not taken_up)
+        tally["lift_tie"] += int(lifted and trusted == FRIGHT["lift_trust"])
+        tally["hurt"] += int("hit" in names and close)
+        tally["hit_far"] += int("hit" in names and not close)
+        tally["hit_between"] += int("hit" in names and not close and shown_hand is not None
+                                    and float(np.linalg.norm(np.asarray(shown_hand["place"], dtype=float) - at))
+                                    < FRIGHT["range"])
+        wanted = mind.recall.wanted
+        tally["wanted"] += int(wanted is not None and wanted[0] != KIND["hand"])
+        tally["wanted_hand"] += int(wanted is not None and wanted[0] == KIND["hand"])
+        tally["reached"] += int(mind.reached)
+        tally["shown"] += int(bool(mind.recall.shown()["acts"]))
+
+        if rest:
+            flags |= 1 << F_REST
+            tally["rests"] += 1
+        for sense, given in (("touch", sensed.touch), ("needs", sensed.needs), ("since", sensed.since)):
+            if not np.array_equal(observation[sense][0], given):
+                raise RuntimeError(f"the sense {sense} is not the room's own")
+        if [sense for sense in observation if sense != "voice"] != taken_senses:
+            raise RuntimeError("the brain is given other senses than it was composed on")
+        rows = {}
+        for sense in MADE:
+            if sense not in observation:
+                continue
+            given = observation[sense]
+            rows[sense] = (np.concatenate([np.asarray(given[r], dtype=float).reshape(-1) for r in READINGS])
+                           if sense == "eyes" else np.asarray(given, dtype=float).reshape(-1))
+            if len(rows[sense]) != widths[sense]:
+                raise RuntimeError(f"the sense {sense} is not as wide as the contract says")
+            cols.put("sum_" + sense, "f64", weighted(rows[sense]))
+        ear = np.asarray(observation["ear"], dtype=float).reshape(-1)
+        if ear.any():
+            flags |= 1 << F_EAR
+            over = mind.heard[1] - mind.gene["ear_hold"] + 1
+            left = 1.0 if over <= 0 else 1.0 - over / (mind.gene["ear_echo"] + 1.0)
+            code = mind.gene["ear_gain"] * heard_codes[-1]
+            if not np.array_equal(ear, code if over <= 0 else code * left):
+                raise RuntimeError("the ear's row is not the heard code times what is left of it")
+            cols.put("ear_hearing", "u16", len(heard_codes) - 1)
+            cols.put("ear_left", "f64", left)
+            cols.put("sum_ear", "f64", weighted(ear))
+        elif mind.heard is not None:
+            raise RuntimeError("an utterance on the ear reads zeros")
+        if "voice" in observation:
+            flags |= 1 << F_VOICE
+            if not np.array_equal(np.asarray(observation["voice"]).reshape(-1), said_codes[-1]):
+                raise RuntimeError("the voice's row is not the utterance's code")
+            cols.put("voice_said", "u16", len(said_codes) - 1)
+
+        shown = mother.shown(mind, sensed)
+        word_on = mind.heard is not None and mind.heard[1] < mind.gene["ear_hold"] + mind.gene["ear_echo"] // 2
+        answers = mind.decide("led" if led else "alone", shown)
+        if not led:
+            flags |= 1 << F_LIVED
+            if calls["reward"] is not None:
+                flags |= 1 << F_REWARD
+            cols.put("reward", "f64", 0.0 if calls["reward"] is None else calls["reward"])
+            cols.put("rest_passed", "u8", int(calls["rest"]))
+            retunes = calls.get("retune", [])
+            cols.put("retune_n", "u8", len(retunes))
+            cols.put("retune", "f64", retunes)
+            tally["retunes"] += len(retunes)
+            if calls["arousal"] is not None:
+                flags |= 1 << F_AROUSAL
+                cols.put("arousal", "f64", [calls["arousal"], calls["roused"]])
+                tally["roused"] += int(calls["roused"] != calls["arousal"])
+                tally["above_rouse"] += int(word_on and 0.0 < mind.gene["rouse"] < calls["arousal"])
+        cols.put("answers", "u8", np.asarray(answers, dtype=int))
+        if "say" in calls:
+            flags |= 1 << F_SAY
+            cols.put("say_sound", "f64", calls["say"][0])
+            cols.put("say_source", "i8", SOURCE[calls["say"][1]])
+            key = str(calls["say"][1])
+            tally["say_sources"][key] = tally["say_sources"].get(key, 0) + 1
+        draws = own.taken()
+        cols.put("mind_draws_n", "u8", len(draws))
+        cols.put("mind_draws", "f64", draws)
+        tally["recite_draws"] += len(draws)
+        draws = words.taken()
+        cols.put("word_draws_n", "u8", len(draws))
+        cols.put("word_draws", "f64", draws)
+        tally["words_drawn"] += len(draws)
+        cols.put("said", "u8", SAID[mind.said])
+        if mind.saying is not None and mind.saying is not saying_before:
+            flags |= 1 << F_BEGAN
+            said_codes.append(np.asarray(mind.saying, dtype=float).reshape(-1).copy())
+            cols.put("said_sum", "f64", weighted(said_codes[-1]))
+            tally["said"][str(mind.said)] = tally["said"].get(str(mind.said), 0) + 1
+        elif mind.said is not None:
+            raise RuntimeError("an utterance began with no code")
+        cols.put("uttering", "u8", mind.uttering)
+        cols.put("quiet", "u8", mind.quiet)
+        cols.put("heard_age", "i32", -1 if mind.heard is None else mind.heard[1])
+        cols.put("hot", "u8", int(mind.hot))
+        after = focus_of(brain.focus)
+        cols.put("view_focus", "u8", int(after is not None))
+        if after is not None:
+            cols.put("view_place", "f64", after[0])
+            cols.put("view_held", "i32", after[1])
+            cols.put("view_salience", "f64", after[2])
+        view = mind.view
+        if (view["focus"] is None) != (after is None) or view["resting"] != bool(rest):
+            raise RuntimeError("the view is not of this moment")
+        if (view["mood"], view["trust"], view["fright"]) != (mind.mood, mind.trust, fright):
+            raise RuntimeError("the view holds another mood, trust or fright than the moment")
+        did = view["recall"]["event"]
+        if {k: v for k, v in view["recall"].items() if k != "event"} != mind.recall.shown():
+            raise RuntimeError("the view holds another reading of the memory than the moment")
+        remembered(did, did is not None)
+        if did is not None:
+            tally[did] += 1
+        if view["shown"] != (mind.pointed[0] if mind.pointed is not None and not mind.pointed[1] else None):
+            raise RuntimeError("the view shows another kind than the hand showed at this moment")
+        cols.put("view_shown", "i8", -1 if view["shown"] is None else view["shown"])
+
+        if full:
+            flags |= 1 << F_ROWS
+            tally["full_rows"] += 1
+            for sense, row in rows.items():
+                cols.put("row_" + sense, "f64", row)
+        cols.put("flags", "u16", flags)
+
+        if script is not None:      # the word of the thing the hand showed
+            when = script.word(mind.pointed, moved)
+            if when is not None:
+                tally["over_a_word"] += int(mind.heard is not None)
+                mind.hear(keeper.words.take(script.showed))
+                tally["said_of"][when] = tally["said_of"].get(when, 0) + 1
+                tally["named_of"][when] = tally["named_of"].get(when, 0) + int(mind.recall.event == "named")
+                if when in ("late", "moved"):
+                    script.showed = None
+        if str(t) in says:          # a word of the keeper's, said by rule
+            mind.hear(keeper.words.take(says[str(t)]))
+        moved = False
+        keeper.moment(sensed)
+        passed = turns[(t + 1) % len(turns)]
+        if script is not None:      # the keeper's voice alone: the hand is the script's
+            keeper.hand, keeper.hand_left, keeper.doing, keeper.toy = None, 0, None, None
+            keeper.coming = keeper.stroking = 0
+            passed = script.step(t, room, brain)
+        if t + 1 in treats:         # the player's button
+            room.message("treat")
+        sensed = roomed(room.moment(), passed)
+        tally["moments"] += 1
+        if (t + 1) % 50 == 0:
+            print(f"  {name}: {t + 1} moments, {1e3 * (time.perf_counter() - started) / (t + 1):.0f} ms each",
+                  flush=True)
+    cols.put("tag", "u8", 0)
+
+    centers = np.asarray(home.centers, dtype=float)
+    about = {
+        "name": name, "seed": seed, "coding": coding_, "mode": plan["mode"], "moments": moments,
+        "brain": plan.get("brain", "small"),
+        "genes": genes, "take": plan["take"], "ring_width": int(widths["ring"]),
+        "temperature": float(mind.cool), "pending": pending, "records": brain.bound is not None,
+        "arousal": brain.arousal is not None, "surprise": getattr(home, "surprise", None) is not None,
+        "handed": tally["hands"][0], "order": list(widths), "widths": {k: int(v) for k, v in widths.items()},
+        "senses": taken_senses, "rows_every": rows_every, "made": [sense for sense in MADE if sense in taken_senses],
+        "moves": sorted(moves), "lifts": sorted(lifts), "hits": hits, "treats": sorted(treats), "says": says, "needs": plan["needs"], "tired": plan["tired"], "keeper": plan["keeper"],
+        "trust": plan.get("trust"), "mood": plan.get("mood"), "traces": plan.get("traces"), "passed": turns,
+        "hand": bool(plan.get("hand")), "kept": dict(keeper.count),
+        "centers": {"count": len(centers), "first": centers[0].tolist(), "last": centers[-1].tolist(),
+                    "sum": weighted(centers)},
+        "tally": tally,
+    }
+    data = cols.pack(about)
+    (out / f"{name}.life").write_bytes(data)
+    seconds = time.perf_counter() - started
+    return {"file": f"{name}.life", "bytes": len(data), "seconds": round(seconds, 1), **{
+        k: about[k] for k in ("seed", "coding", "mode", "moments", "genes", "take", "rows_every", "kept", "tally")}}
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--root", default=str(HERE.parent.parent),
+                   help="the tree that holds nursery/ and spec/: the reference")
+    p.add_argument("--out", default=str(HERE.parent / "tests" / "fixtures"))
+    p.add_argument("--only", default="", choices=["", *PARTS])
+    p.add_argument("--seed", type=int, default=4)
+    p.add_argument("--moments", type=int, default=0, help="moments of a life, where not its own number")
+    p.add_argument("--rows-every", type=int, default=8,
+                   help="the rows are written in full every so many moments, where a life has no number of its own")
+    p.add_argument("--note", default="", help="a word on the reference, kept in the index")
+    p.add_argument("--check", action="store_true", help="compare the reference with the record's and write nothing")
+    a = p.parse_args()
+    root = pathlib.Path(a.root).resolve()
+    sys.path.insert(0, str(root / "nursery"))
+    out = pathlib.Path(a.out)
+    index_path = out / "index.json"
+    index = json.loads(index_path.read_text()) if index_path.exists() else {}
+    present = reference(root)
+    if a.check:
+        stale = [f"{part}: {name}" for part in PARTS if part in index
+                 for name in REFERENCE if index[part]["reference"]["files"].get(name) != present["files"][name]]
+        missing = [part for part in PARTS if part not in index]
+        for line in stale:
+            print("changed since the record:", line)
+        for part in missing:
+            print("no record:", part)
+        print("the record is of this reference" if not stale and not missing else "record again")
+        sys.exit(1 if stale or missing else 0)
+    out.mkdir(parents=True, exist_ok=True)
+    for part in PARTS:
+        if a.only and a.only != part:
+            continue
+        print(f"recording {part}", flush=True)
+        made = coding(out) if part == "coding" else word_memory(out) if part == "recall" else life(out, part, a)
+        # the time a recording took is printed and is no part of the record
+        index[part] = {**{k: v for k, v in made.items() if k != "seconds"}, "reference": present}
+        if a.note:
+            index[part]["note"] = a.note
+        index_path.write_text(json.dumps(index, indent=1, sort_keys=True) + "\n")
+        print(json.dumps({k: v for k, v in made.items() if k != "tally"}), flush=True)
+        if "tally" in made:
+            print(" ", json.dumps(made["tally"]), flush=True)
+
+
+if __name__ == "__main__":
+    main()
