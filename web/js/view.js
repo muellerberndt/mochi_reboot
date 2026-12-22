@@ -34,6 +34,7 @@ export class View {
     this.onEvent = null;                        // (event, scene) for sounds and saving
     this.layers = [];                           // overlays: each has frame(dt, view)
     this.timers = { zed: 0 };
+    this.heart = { mood: null, trust: null, shows: false };   // what the mind gives of itself (pushMind)
 
     this.hand = buildHand();
     this.hand.visible = false;
@@ -77,6 +78,27 @@ export class View {
     this.buffer.push({ t, at, scene, things });
     if (this.buffer.length > 8) this.buffer.shift();
     for (const event of scene.events || []) this.pending.push({ t, event });
+  }
+
+  /**
+   * A mind view: its mood and its trust go into the pose, and the marks of a moment are drawn once
+   * (a fright, a word that shows it something, a treat that ties what it did to a word).
+   */
+  pushMind(mind) {
+    if (!mind) return;
+    if (Number.isFinite(mind.mood)) this.heart.mood = mind.mood;
+    if (Number.isFinite(mind.trust)) this.heart.trust = mind.trust;
+    if (!this.mochi) return;
+    if (mind.fright) kickMochi(this.mochi, 'fright');
+    const recall = mind.recall;
+    if (!recall) return;
+    if (recall.event === 'bound') kickMochi(this.mochi, 'bound');
+    else if (recall.event === 'named') kickMochi(this.mochi, 'named');
+    const acts = recall.acts && Object.keys(recall.acts).length > 0;
+    const thing = recall.wanted != null && kindName(recall.wanted) !== 'hand';
+    const shows = !!recall.word && (acts || thing);
+    if (shows && !this.heart.shows) kickMochi(this.mochi, 'known');
+    this.heart.shows = shows;
   }
 
   // ------------------------------------------------------------------------------------------------
@@ -208,8 +230,20 @@ export class View {
       needs: [0, 1, 2, 3, 4].map(i => lerp(Number(n0[i]) || 0, Number(n1[i]) || 0, k)),
       asleep: flag(m1.lying) > 0.5,                    // the room's `slept` and `woke` are lying down and getting up
       speed: this.speed, calm: this.calm,
+      mood: this.heart.mood, trust: this.heart.trust, hand: this.handFrom(root, b.scene.hand),
     };
     animateMochi(root, this.pose, dt);
+  }
+
+  /** The hand as the body has it: how near (1 at the body, 0 from 1.2 m on) and its bearing to the left of the heading. */
+  handFrom(root, sceneHand) {
+    const at = this.localHand ? this.localHand.pos : sceneHand ? sceneHand.pos : null;
+    if (!at) return null;
+    const { a, b } = this.tmp;
+    const dx = at[0] - root.position.x, dz = at[2] - root.position.z, far = Math.hypot(dx, dz);
+    a.set(0, 0, 1).applyQuaternion(root.quaternion);              // ahead
+    b.set(1, 0, 0).applyQuaternion(root.quaternion);              // to its left
+    return { near: clamp(1 - (far - 0.2), 0, 1), bearing: Math.atan2(dx * b.x + dz * b.z, dx * a.x + dz * a.z) };
   }
 
   drawHand(a, b, k, dt) {
@@ -267,6 +301,8 @@ export class View {
       else if (e === 'landed') kickMochi(this.mochi, 'land', clamp(v / 2, 0.3, 1.5));      // v is the speed of the landing in m/s
       else if (e === 'hit') kickMochi(this.mochi, 'hit', clamp(v / 4, 0.4, 1));
       else if (e === 'heard') kickMochi(this.mochi, 'perk');
+      else if (e === 'stroke') kickMochi(this.mochi, 'stroke');
+      else if (e === 'treat') kickMochi(this.mochi, 'treat');
     }
     if (e === 'said') this.voice = 0.5;
     else if (e === 'ate') this.sparks(this.mouthPoint(), 5, '#b9814d');

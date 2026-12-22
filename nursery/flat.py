@@ -81,6 +81,7 @@ class Sensed:
     events: list
     head: float
     raw_needs: np.ndarray
+    passed: int = 1         # moments of the room since the last one the mind was given
 
 
 class Flat:

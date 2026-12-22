@@ -200,7 +200,7 @@ class Keeper:
         elif self.doing == "chase":
             away = rng.normal(size=2)
             self.hand = np.clip(at + 1.5 * away / np.linalg.norm(away), low, high)
-            self.speed = float(rng.uniform(0.12, 0.25))
+            self.speed = float(rng.uniform(0.22, 0.35))     # metres a moment: a fright where seen
             self.hand_left = int(rng.integers(30, 80))
         self.count[self.doing] += 1
         self.shown += 1

@@ -3,11 +3,11 @@
 //   lookFromSeed(seed)   a small JSON "look" from a 32-bit seed (fields below)
 //   buildMochi(look)     the three.js object for that look, with a rig the page animates
 //   animateMochi(m, pose, dt)   moves the rig from the scene's pose channels
-//   kickMochi(m, what, v)       a one-time impulse from a scene event (hopped, landed, hit, heard)
+//   kickMochi(m, what, v)       a one-time impulse from an event of the scene or of the mind
 //
 // The model is built facing +z with y up, its floor point at y = -BODY.radius, so the object's origin
 // is the centre of the body's ball. Nothing here decides what Mochi does: every motion below is a
-// drawing of a number the scene gives, apart from blinking and breathing.
+// drawing of a number the scene or the mind gives, apart from blinking and breathing.
 
 import * as THREE from '../vendor/three/three.module.js';
 import { BODY } from './contract.js';
@@ -488,21 +488,30 @@ export function buildMochi(look, options = {}) {
     state: {
       head: 0, lying: 0, air: 0, speak: 0, open: 1, sq: 0, sqV: 0, breath: Math.random() * TAU, walk: 0, wag: Math.random() * TAU,
       blinkIn: 1.5 + Math.random() * 3, blink: 0, perk: 0, startle: 0, droop: 0, back: 0, mouth: 0, ring: 0, time: 0,
+      joy: 0, gloom: 0, wary: 0, fond: 0, cower: 0, purr: 0, glee: 0, tilt: 0, nod: 0, toward: 0,
     },
   };
   return root;
 }
 
 /**
- * One scene event as a one-time impulse on the rig:
- * hop (stretch), land (squash by speed v), hit (flinch), perk (the ears at a sound heard).
+ * One event as a one-time impulse on the rig. From the scene: hop (stretch), land (squash by speed v),
+ * hit (flinch), perk (the ears at a sound heard), stroke (the eyes close and the head rises into the
+ * hand), treat (a wiggle). From the mind: fright (a crouch with the ears flat), known (the head tilts at
+ * a word that shows something), bound (a nod as a treat ties what was done to a word), named (the head
+ * tilts as a word comes to mean a thing).
  */
 export function kickMochi(mochi, what, v = 1) {
   const s = mochi.userData.rig.state;
   if (what === 'hop') s.sqV += 2.6;
   else if (what === 'land') s.sqV -= 2.2 + 1.6 * clamp(v, 0, 2);
-  else if (what === 'hit') { s.startle = 1; s.sqV -= 1.5; }
+  else if (what === 'hit') { s.startle = 1; s.cower = Math.max(s.cower, 0.7); s.sqV -= 1.5; }
   else if (what === 'perk') s.perk = 1;
+  else if (what === 'fright') { s.startle = 1; s.cower = 1; s.sqV -= 1.2; }
+  else if (what === 'stroke') s.purr = 1;
+  else if (what === 'treat') { s.glee = 1; s.sqV += 1.4; }
+  else if (what === 'known' || what === 'named') { s.perk = 1; s.tilt = (what === 'named') === (s.tilt >= 0) ? -1 : 1; }
+  else if (what === 'bound') { s.perk = 1; s.nod = 1; }
 }
 
 /**
@@ -514,6 +523,13 @@ export function kickMochi(mochi, what, v = 1) {
  *   pose.asleep    true between the events slept and woke
  *   pose.speed     speed over the floor in m/s (from the scene's positions)
  *   pose.calm      true for prefers-reduced-motion: no bounce, no wag, no blink
+ *   pose.mood      the mind's mood, 0 to 1 (0.5 when the page has none)
+ *   pose.trust     the mind's trust in the hand, 0 to 1 (0.5 when the page has none)
+ *   pose.hand      the hand in the room: { near: 1 at the body down to 0 a good metre off,
+ *                  bearing: radians to the left of the heading }, or null with no hand
+ *
+ * Mood shows in the tail, the ears, the mouth and the step. Trust shows where the hand is near: a
+ * low trust crouches and leans away with the ears flat, a high trust leans to the hand.
  */
 export function animateMochi(mochi, pose, dt) {
   const rig = mochi.userData.rig, s = rig.state;
@@ -532,6 +548,24 @@ export function animateMochi(mochi, pose, dt) {
   s.perk = Math.max(0, s.perk - dt * 1.6);
   s.startle = Math.max(0, s.startle - dt * 3.5);
 
+  // mood and trust, and the marks the events leave
+  const awake = asleep ? 0 : 1;
+  const mood = pose.mood == null ? 0.5 : clamp(pose.mood, 0, 1);
+  const trust = pose.trust == null ? 0.5 : clamp(pose.trust, 0, 1);
+  const near = pose.hand ? clamp(pose.hand.near || 0, 0, 1) : 0;
+  if (pose.hand && near > 0) s.toward = pose.hand.bearing || 0;
+  s.joy = ease(s.joy, awake * sstep(0.55, 0.9, mood), 2.5);
+  s.gloom = ease(s.gloom, awake * sstep(0.45, 0.15, mood), 2.5);
+  s.wary = ease(s.wary, awake * near * sstep(0.5, 0.15, trust), 6);
+  s.fond = ease(s.fond, awake * near * sstep(0.5, 0.85, trust), 4);
+  s.cower = Math.max(0, s.cower - dt * 0.9);
+  s.purr = Math.max(0, s.purr - dt * 0.7);
+  s.glee = Math.max(0, s.glee - dt * 0.7);
+  s.nod = Math.max(0, s.nod - dt * 1.7);
+  s.tilt = ease(s.tilt, 0, 1.3);
+  const shrink = Math.max(s.wary, s.cower);
+  const speed = clamp((pose.speed || 0) / 0.5, 0, 1.4);
+
   // squash and stretch: a damped spring the hop and the landing kick
   if (calm) { s.sq = 0; s.sqV = 0; } else {
     s.sqV += (-s.sq * 260 - s.sqV * 17) * dt;
@@ -540,43 +574,58 @@ export function animateMochi(mochi, pose, dt) {
   s.breath += dt * (asleep ? 1.5 : 2.4 + 1.2 * s.air);
   const breath = calm ? 0 : Math.sin(s.breath) * (asleep ? 0.022 : 0.013);
   const lie = s.lying;
-  const up = (1 + s.sq + breath) * (1 - 0.3 * lie) * (1 + 0.06 * s.air) * (1 - 0.05 * tired * (1 - lie));
-  const out = (1 - 0.5 * s.sq - 0.5 * breath) * (1 + 0.13 * lie) * (1 - 0.03 * s.air);
+  // a glad step bounces, a treat wiggles, a low mood and a hand it fears press the body down
+  const spring = calm ? 0 : 0.05 * s.joy * Math.min(1, speed) * Math.abs(Math.sin(s.walk)) * (1 - lie) + 0.022 * s.glee * Math.sin(s.time * 19);
+  const up = (1 + s.sq + breath + spring) * (1 - 0.3 * lie) * (1 + 0.06 * s.air) * (1 - 0.05 * tired * (1 - lie))
+    * (1 - (0.06 * s.gloom + 0.13 * shrink) * (1 - lie));
+  const out = (1 - 0.5 * s.sq - 0.5 * breath - 0.4 * spring) * (1 + 0.13 * lie) * (1 - 0.03 * s.air) * (1 + 0.05 * shrink * (1 - lie));
   rig.squash.scale.set(out, up, out);
   const ache = pain > 0.55 && !calm ? Math.sin(s.time * 55) * 0.0018 * (pain - 0.55) / 0.45 : 0;
-  rig.squash.position.x = ache + (s.startle > 0 && !calm ? Math.sin(s.time * 70) * 0.004 * s.startle : 0);
+  const tremble = s.wary > 0.5 && !calm ? Math.sin(s.time * 47) * 0.0014 * (s.wary - 0.5) * 2 : 0;
+  rig.squash.position.x = ache + tremble + (s.startle > 0 && !calm ? Math.sin(s.time * 70) * 0.004 * s.startle : 0);
+  // the lean: to a hand it trusts, away from a hand it fears (the body turns about its floor point)
+  const lean = (0.08 * s.fond - 0.17 * shrink) * (1 - lie) * (1 - s.air);
+  rig.squash.rotation.set(lean * Math.cos(s.toward), 0, -lean * Math.sin(s.toward));
 
-  // head: the turn the scene gives, lower when tired or lying, a small nod with the voice
-  const nod = calm ? 0 : Math.sin(s.time * 11) * 0.05 * s.speak;
-  rig.head.rotation.set(0.13 * tired * (1 - lie) + 0.1 * lie + (asleep ? 0.12 : 0) + 0.1 * lonely * (1 - lie) - nod - 0.18 * s.startle,
-    s.head, -0.14 * s.head);
-  rig.head.position.set(rig.headRest.x, rig.headRest.y - 0.012 * tired * (1 - lie) - 0.006 * lie, rig.headRest.z + 0.026 * lie);
+  // head: the turn the scene gives, lower when tired, lying or low, a small nod with the voice
+  const nod = calm ? 0 : Math.sin(s.time * 11) * 0.05 * s.speak + Math.sin(s.time * 13) * 0.11 * s.nod;
+  const sway = calm ? 0 : Math.sin(s.time * 3.1) * 0.06 * s.purr;
+  rig.head.rotation.set(0.13 * tired * (1 - lie) + 0.1 * lie + (asleep ? 0.12 : 0) + 0.1 * lonely * (1 - lie) - nod - 0.18 * s.startle
+    + (0.13 * s.gloom - 0.05 * s.joy + 0.07 * s.wary) * (1 - lie) - 0.09 * s.purr,
+    s.head, -0.14 * s.head + 0.34 * s.tilt + sway);
+  rig.head.position.set(rig.headRest.x, rig.headRest.y - 0.012 * tired * (1 - lie) - 0.006 * lie - 0.008 * s.gloom * (1 - lie) + 0.004 * s.purr,
+    rig.headRest.z + 0.026 * lie - 0.012 * shrink * (1 - lie));
 
   // eyes: lids from tiredness, shut asleep, a blink, a squint in pain
   s.blinkIn -= dt;
   if (s.blinkIn <= 0) { s.blink = 0.13; s.blinkIn = 2.2 + Math.random() * 4; }
   s.blink = Math.max(0, s.blink - dt);
-  let open = 1 - 0.5 * sstep(0.35, 1, tired);
+  let open = (1 - 0.5 * sstep(0.35, 1, tired)) * (1 - 0.24 * s.gloom) * (1 - 0.14 * s.fond);
   if (pain > 0.4) open = Math.min(open, 1 - 0.75 * sstep(0.4, 0.9, pain));
+  if (s.purr > 0) open = Math.min(open, 1 - 0.7 * sstep(0, 0.6, s.purr));
   if (asleep) open = 0.1;
   if (s.blink > 0 && !calm) open = Math.min(open, 0.1);
-  open = Math.max(open, 0.1) + 0.22 * s.startle + 0.1 * s.perk * (asleep ? 0 : 1);
+  open = Math.max(open, 0.1) + 0.22 * s.startle + 0.1 * s.perk * awake + 0.17 * shrink * awake + 0.05 * s.joy;
   s.open = ease(s.open, open, 30);
   for (const eye of rig.eyes) eye.scale.y = rig.eyeR * 1.14 * clamp(s.open, 0.1, 1.25);
 
-  // ears: droop with tiredness and loneliness, lie back with pain, hunger and a flight, prick at a sound
-  s.droop = ease(s.droop, clamp(0.85 * tired + 0.45 * lonely + (asleep ? 0.3 : 0) + 0.25 * lie - 0.5 * s.perk - 0.3 * s.startle, -0.4, 1.2), 9);
-  s.back = ease(s.back, clamp(0.9 * pain + 0.3 * hunger + 0.55 * s.air - 0.3 * s.perk, -0.3, 1.1), 10);
+  // ears: droop with tiredness, loneliness and a low mood, lie back with pain, hunger, a flight and a
+  // hand it fears, prick at a sound
+  s.droop = ease(s.droop, clamp(0.85 * tired + 0.45 * lonely + (asleep ? 0.3 : 0) + 0.25 * lie - 0.5 * s.perk - 0.3 * s.startle
+    + 0.5 * s.gloom - 0.15 * s.joy, -0.4, 1.2), 9);
+  s.back = ease(s.back, clamp(0.9 * pain + 0.3 * hunger + 0.55 * s.air - 0.3 * s.perk + 0.85 * shrink, -0.3, 1.1), 10);
   for (const ear of rig.ears) {
-    const twitch = calm ? 0 : Math.sin(s.time * 2.1 + ear.side) * 0.03;
+    const twitch = calm ? 0 : Math.sin(s.time * 2.1 + ear.side) * 0.03 + Math.sin(s.time * 31) * 0.22 * s.nod;
     ear.pivot.rotation.set(-0.75 * s.back, 0, -ear.side * (ear.rest + 0.8 * s.droop + twitch));
   }
 
-  // tail: wags less with boredom and tiredness, hangs with loneliness
-  const lively = (1 - 0.75 * bored) * (1 - 0.6 * tired) * (1 - 0.7 * lie);
+  // tail: wags with the mood and at a hand it trusts, less with boredom and tiredness, hangs with
+  // loneliness and a low mood, holds low and nearly still before a hand it fears
+  const lively = clamp((1 - 0.75 * bored) * (1 - 0.6 * tired) * (1 - 0.7 * lie)
+    * (0.75 + 0.9 * s.joy + 0.6 * s.fond + 1.2 * s.glee) * (1 - 0.6 * s.gloom) * (1 - 0.85 * shrink), 0, 2);
   s.wag += dt * (2.2 + 7 * lively);
-  const wag = calm ? 0 : Math.sin(s.wag) * (0.14 + 0.5 * lively);
-  rig.tailPivot.rotation.set(0.5 * lonely + 0.35 * tired + 0.4 * lie, wag, 0);
+  const wag = calm ? 0 : Math.sin(s.wag) * (0.14 + 0.5 * Math.min(lively, 1.3));
+  rig.tailPivot.rotation.set(0.5 * lonely + 0.35 * tired + 0.4 * lie + 0.45 * s.gloom + 0.5 * shrink, wag, 0);
 
   // mouth: the small smile when empty, open around a thing it holds, chewing when biting, moving with the voice
   let gape = 0;
@@ -587,10 +636,12 @@ export function animateMochi(mochi, pose, dt) {
   rig.cavity.scale.set(0.0115 + 0.003 * s.mouth, 0.0012 + 0.0125 * s.mouth, 0.004);
   rig.cavity.visible = s.mouth > 0.04;
   rig.smile.visible = s.mouth <= 0.12;
-  rig.smile.position.y = -0.004 * sstep(0.4, 1, Math.max(pain, hunger * 0.7));
+  // the mouth's corners: up and wide with a high mood, turned down with a low one, with pain and hunger
+  const down = Math.max(s.gloom, 0.7 * sstep(0.4, 1, Math.max(pain, hunger * 0.7)), 0.6 * shrink);
+  rig.smile.position.y = -0.004 * sstep(0.4, 1, Math.max(pain, hunger * 0.7)) - 0.002 * down;
+  rig.smile.scale.set(1 + 0.22 * s.joy, mix(1, -0.8, down), 1);
 
   // paws: steps from the speed over the floor, tucked when lying, hanging in the air
-  const speed = clamp((pose.speed || 0) / 0.5, 0, 1.4);
   s.walk += dt * (6 + 16 * speed) * (speed > 0.04 ? 1 : 0);
   rig.paws.forEach((paw, i) => {
     const rest = paw.userData.rest, phase = (i === 0 || i === 3) ? 0 : Math.PI;

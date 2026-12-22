@@ -5,18 +5,33 @@ the repertoire holds a trace of, whether or not Mochi says it. Three things are 
 trace, and the sense `recall` shows them while the word is on the ear.
 
   how well it is known   the trace's depth, as depth / (depth + 3)
-  what was paid after it a tape of 6 stretches of 4 moments: for each stretch and slot, the share
+  what was paid with it   a tape of 6 stretches of 4 moments: for each stretch and slot, the share
                          of the word's paid windows each answer was given in. A treat within 36
-                         moments of the word binds what was done since the word. The first paid
-                         window is taken as it was, a later one moves the tape toward it. The
-                         binding's hold grows with every paid window and falls when the tape was
-                         followed and nothing came; a word paid twelve times is kept for good.
+                         moments of the word binds the trick of the window (below). The first
+                         paid window is taken as it was, a later one moves the tape toward it.
+                         The binding's hold grows with every paid window and falls when the tape
+                         was followed and nothing came; a word paid twelve times is kept for good.
   what it names          a tally a kind, moved at a hearing while the eyes rest on a thing the
                          hand is at. A word with a tally of 0.6 wants that kind: the sense shows
                          the kind until a thing of it is reached. A word that holds neither acts
                          nor a name wants the hand. A word wants nothing that lies within reach
                          as it is heard, and a treat after the wanted thing was reached binds
                          no tape: it paid the coming.
+
+The trick of a window. A treat marks acts: a hop, a take, a let go and an utterance that took
+place (the room's events tell), and lying down. Where the window holds marked acts, the trick is
+those acts on a resting body, from the first of them to the last (its last 6 stretches where it
+is longer). Where it holds none, the trick is the way the body moved over the last 6 stretches
+before the treat: its drive and its turn, the other slots at rest. A stretch of the tape past
+the end of a later paid trick loses of its shares, so a player who pays early shortens the
+trick. Every tape starts at its first act, which is why an answer comes at once.
+
+A player teaches a word in two ways. The word comes first and the act follows it: the window
+since the word holds the act. Or the act comes first and the player names it: the word reaches
+the mind when the act is over, since the player speaks on seeing it and the ear waits for the
+word's end. So where a word that shows no acts was followed by no marked act, its window begins
+`before` moments ahead of the word (1.6 s), and a hop named as it happens is in it. A word that
+shows its tape is paid for what was done since it was heard.
 
 Nothing here chooses an action. The sense is a fixed read of the memory, and what a Mochi does
 with it is learned: in the nursery the mother does what the tape shows and goes to what is
@@ -37,6 +52,10 @@ SPAN = BINS * BIN                                       # moments the tape cover
 STARTS = np.concatenate([[0], np.cumsum(SLOTS)[:-1]])   # where each slot's answers begin
 ONCE = (SLOT["hop"], SLOT["voice"])     # given at one moment of a stretch, they count for it
 MOUTH = SLOT["mouth"]                   # a take, else a let go, else hold
+RESTING = np.array([1, 1, 0, 1, 0, 0])  # stay, none, no hop, hold, quiet, up
+MOVES = [SLOT["drive"], SLOT["turn"]]   # how the body moves
+ACTS = [s for s in range(len(SLOTS)) if s not in MOVES]     # what a treat marks
+EFFECT = {"hopped": (SLOT["hop"], 1), "took": (MOUTH, 2), "dropped": (MOUTH, 0)}   # an event's act
 NAMELESS = (KIND["hand"], KIND["light"])
 WIDTH = 4 + sum(SLOTS) + len(KINDS)
 assert WIDTH == int(SPEC["brain_senses"]["recall"]["width"])
@@ -64,6 +83,23 @@ def stretches(answers) -> np.ndarray:
     return out
 
 
+def trick(answers, marks) -> np.ndarray:
+    """What a treat binds of a window, by stretch as `stretches` gives it. `answers` are the
+    window's answers and `marks` the acts that took place in it, a moment each (-1 a slot with
+    none). With marked acts: those acts on a resting body, from the first marked moment to the
+    last. With none: the drive and the turn of the window, the other slots at rest. The last
+    stretches before the treat where the window is longer than the tape."""
+    given = np.asarray(answers, dtype=int).reshape(-1, len(SLOTS))
+    marks = np.asarray(marks, dtype=int).reshape(-1, len(SLOTS))
+    done = np.tile(RESTING, (len(given), 1))
+    marked = np.flatnonzero((marks >= 0).any(axis=1))
+    if len(marked):
+        done = np.where(marks >= 0, marks, done)[marked[0]:marked[-1] + 1]
+    else:
+        done[:, MOVES] = given[:, MOVES]
+    return stretches(done[-SPAN:])
+
+
 class Recall:
     def __init__(self, repertoire, **rules) -> None:
         unknown = set(rules) - set(RULES)
@@ -78,6 +114,7 @@ class Recall:
         self.paid = np.zeros(n, dtype=int)
         self.name = np.zeros((n, len(KINDS)))
         self.window: dict | None = None     # the word on the ear: its trace and the answers since
+        self.past: list = []                # the last `before` moments: answers and marked acts
         self.wanted: list | None = None     # the kind a word wants, moments left, how strongly
         self.event: str | None = None       # what the last call did: "bound", "faded", "named"
 
@@ -130,29 +167,45 @@ class Recall:
             target[int(shown)] = 1.0
             self.name[k] += self.rule["name_rate"] * (target - self.name[k])
             self.event = "named"
-        self.window = {"k": k, "answers": [], "shown": self.bound(k), "paid": False,
-                       "reached": False}
+        self.window = {"k": k, "answers": [], "marks": [], "before": list(self.past),
+                       "shown": self.bound(k), "paid": False, "reached": False}
         if not self.bound(k):
             kind = self.named(k)
             wanted = ([KIND["hand"], int(self.rule["want"]), 1.0] if kind is None else
                       [kind, int(self.rule["want"]), float(self.name[k, kind])])
             self.wanted = None if wanted[0] in near else wanted
 
+    def happened(self, events) -> None:
+        """The room's events of the moment after an answer: a hop, a take or a let go that
+        took place is a marked act of that answer's moment."""
+        if not self.past:
+            return
+        for event in events:
+            if event in EFFECT:
+                slot, answer = EFFECT[event]
+                self.past[-1][1][slot] = answer     # the window's last moment is this same row
+
     def treat(self) -> None:
-        """A treat. Within the pay window of the word on the ear it binds what was done since
-        the word; a word that names a kind takes no acts."""
+        """A treat. Within the pay window of the word on the ear it binds the trick of the
+        window: of what was done since the word, and from `before` moments ahead of the word
+        where the word showed no tape and no marked act followed it. A word that names a kind
+        takes no acts."""
         w = self.window
         if w is None or w["paid"] or not w["answers"] or len(w["answers"]) > self.rule["pay_window"]:
             return
         k = w["k"]
         if self.named(k) is not None or w["reached"]:
             return
-        done = stretches(w["answers"])
+        lived = list(zip(w["answers"], w["marks"]))
+        if not w["shown"] and not any((marks >= 0).any() for _, marks in lived):
+            lived = w["before"] + lived
+        done = trick([a for a, _ in lived], [m for _, m in lived])
         if not self.bound(k):
             self.tape[k] = 0.0          # what it held has faded: the window is taken as it was
         for b in range(BINS):
-            if done[b, 0] < 0:
-                break
+            if done[b, 0] < 0:          # past the end of this trick: the tape holds less of it
+                self.tape[k, b] -= self.rule["rate"] * self.tape[k, b]
+                continue
             row = np.zeros(sum(SLOTS))
             row[STARTS + done[b]] = 1.0
             self.tape[k, b] = row if not self.tape[k, b].any() else (
@@ -164,11 +217,21 @@ class Recall:
         w["paid"], w["shown"] = True, True
         self.event = "bound"
 
-    def moment(self, answers, reached: bool = False) -> None:
-        """The answers of a moment, and whether a thing of the wanted kind was reached at it."""
+    def moment(self, answers, reached: bool = False, spoke: bool = False) -> None:
+        """The answers of a moment, whether a thing of the wanted kind was reached at it, and
+        whether an utterance of its own began at it."""
+        answers = np.asarray(answers, dtype=int).reshape(-1).copy()
+        marks = np.full(len(SLOTS), -1)
+        if spoke:
+            marks[SLOT["voice"]] = 1
+        if answers[SLOT["lie"]] == 1:
+            marks[SLOT["lie"]] = 1
+        self.past.append((answers, marks))
+        del self.past[:-int(self.rule["before"])]
         w = self.window
         if w is not None:
-            w["answers"].append(np.asarray(answers, dtype=int).reshape(-1).copy())
+            w["answers"].append(answers)
+            w["marks"].append(marks)
             if len(w["answers"]) > max(int(self.rule["pay_window"]), SPAN):
                 self._close()
         if self.wanted is not None:
@@ -181,23 +244,25 @@ class Recall:
                 self.wanted = None
 
     def followed(self) -> float | None:
-        """The share of the tape's shown answers the window gave so far, None where the tape
-        showed none in the stretches lived."""
+        """The share of the tape's shown acts the window gave so far, None where the tape
+        showed none in the stretches lived. The acts of a tape are its answers that are no
+        rest (a hop, a take, a turn); a tape of rest alone counts every answer."""
         w = self.window
         if w is None or not w["answers"]:
             return None
         k = w["k"]
         done, tape = stretches(w["answers"]), self.tape[k] * self.hold[k]
-        same = shown = 0
+        cells = []
         for b in range(BINS):
             if done[b, 0] < 0:
                 break
             for s, (start, width) in enumerate(zip(STARTS, SLOTS)):
                 part = tape[b, start:start + width]
                 if part.max() >= self.rule["show"]:
-                    shown += 1
-                    same += int(part.argmax() == done[b, s])
-        return same / shown if shown else None
+                    cells.append((int(part.argmax()) != RESTING[s], int(part.argmax()) == done[b, s]))
+        acts = [same for act, same in cells if act]
+        counted = acts or [same for _, same in cells]
+        return sum(counted) / len(counted) if counted else None
 
     def _close(self) -> None:
         """The window ends. A tape that was followed and not paid loses of its hold."""
@@ -214,6 +279,7 @@ class Recall:
         """Another room, or a silence: no word is on the ear."""
         self._close()
         self.wanted = None
+        self.past = []
 
     # -- the sense and what the mother reads
 
@@ -268,3 +334,4 @@ class Recall:
         self.paid = np.asarray(arrays["paid"], dtype=int)
         self.name = np.asarray(arrays["name"], dtype=float).reshape(-1, len(KINDS))
         self.window = self.wanted = None
+        self.past = []

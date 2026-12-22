@@ -5,7 +5,7 @@
 // modules behind sim.js; the page reads scenes and mind views and sends player messages.
 //
 // Address flags: ?dev=1 (the panels of dev.js), ?fixture=1 (the renderer's test stream, with ?seed=N
-// and ?hz=N).
+// and ?hz=N), ?bridge=1 (the mind in a local process, nursery/bridge.py).
 
 import { Room } from './room.js';
 import { View } from './view.js';
@@ -22,6 +22,7 @@ import { $, pressTreat, flyTreat, buildToyBox, showTrouble } from './ui.js';
 const query = new URLSearchParams(location.search);
 const FIXTURE = sim.kind === 'fixture';
 const DEV = query.get('dev') === '1';
+const BRIDGE = !FIXTURE && query.get('bridge') === '1';
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 
 const app = $('app'), canvas = $('room'), box = $('toybox-open'), drawer = $('drawer'), mic = $('mic');
@@ -83,7 +84,14 @@ sim.onScene(scene => {
   if (!live) { live = true; input.active = true; $('treat').disabled = false; document.documentElement.dataset.live = '1'; }
 });
 sim.onMind(mind => {
+  view.pushMind(mind);
   if (mind.said && hooks.voice) hooks.voice(mind.said.code, mind.said.source);
+  const label = $('bridge-label');                 // under ?bridge=1 a label names who moves the body
+  if (BRIDGE && mind.leader && label.dataset.leader !== mind.leader) {
+    label.dataset.leader = mind.leader; label.hidden = false;
+    label.firstChild.textContent = mind.leader === 'mother' ? 'Mother over a local bridge' : 'Brain over a local bridge';
+    label.lastChild.textContent = mind.leader === 'mother' ? 'her answers move the body, the brain watches' : 'the mind runs in nursery/bridge.py';
+  }
 });
 sim.onError(report => {
   live = false; input.active = false; $('treat').disabled = true;

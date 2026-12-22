@@ -61,6 +61,28 @@ The page asks for no files but its own. It loads no fonts and no trackers.
 - `?fixture=1&hz=20` sends the fixture's scenes at another rate, to check the blending between scenes.
 - `?fixture=1&seed=7` draws the look of another seed.
 - `gallery.html?start=25&n=48&cols=8` chooses the seeds of the gallery, and `&pose=tired`, `lying`, `speak` or `turn` chooses a pose.
+- `?bridge=1` takes the mind from a local process in place of `mochi_mind.wasm`, as the next section describes. It combines with `?dev=1`.
+
+## The bridge, a tool for work on the interactions
+
+`nursery/bridge.py` runs the mind in a local Python process: the reference mind of the nursery with a brain of the library. It serves this folder and answers the room of the page moment by moment, so the page has a living pet in its own room, with the room's physics, and without `mochi_mind.wasm`. The page of a visitor never uses it. The process needs the Python library the nursery runs on, which the README of the repository names.
+
+```sh
+python nursery/compose.py brain.npz --size small        # a brain; keep the file outside the repository
+python nursery/bridge.py --brain brain.npz              # the brain moves the body
+python nursery/bridge.py --brain brain.npz --mother     # the mother of the nursery moves it, and the brain watches
+```
+
+- The room with the bridge: <http://127.0.0.1:8777/?bridge=1>
+- The same with the panels: <http://127.0.0.1:8777/?bridge=1&dev=1>
+
+With `?bridge=1` in the address the page starts `js/sim-bridge.worker.js` in the mind worker's place. It needs `wasm/mochi_world.wasm` and a bridge that answers, and it says so when none answers. From the first moment on, a label at the top of the page names who moves the body: the brain, or with `--mother` the mother. The mind panel of `?dev=1` names the same with the habit the mother shows, and it gives mood and trust as two numbers.
+
+- `--mode alone` lets the brain learn from its pay, and `--save brain.npz` writes the brain at the page's saves and when the bridge stops. Without `--mode alone` the brain acts and learns nothing.
+- Mood, trust, the memory of heard words and the map live in the bridge and begin afresh at every load of the page. The page stores the pet and its room. In the brain's place it stores a few bytes that say "bridge", and a brain stored before stays as it is. Browsers keep storage by address, so the pet of another address is not touched.
+- The room never waits. When the bridge takes longer than a tenth of a second for a moment, the mind misses the moments in between, and the line of timings of `?dev=1` counts them. The mind reads the hand's speed over the time the room ran between two moments it was given, so a missed moment makes a calm hand no faster. `&pace=0.5` runs the room at half its speed, for a brain that takes up to a fifth of a second.
+- The bridge serves one page at a time and listens on this machine only. `--port` chooses another port.
+- `python nursery/bridge.py --check` proves the adapter between the room of the nursery and the room of the page, and prints the table of the conventions. It reads the room from its native library, which `cargo build --release` in `world/` builds.
 
 ## Where a module plugs in
 
@@ -85,6 +107,7 @@ The page asks for no files but its own. It loads no fonts and no trackers.
 | `js/sim.js` | the seam to the simulation: `start`, `send`, `onScene`, `onMind`, `save` |
 | `js/sim-wasm.js` | the two workers, the export names and the messages |
 | `js/sim-world.worker.js`, `js/sim-mind.worker.js` | the room at 60 steps a second, the mind at 10 moments a second |
+| `js/sim-bridge.worker.js` | stands in the mind worker's place with `?bridge=1`: the mind in a local process |
 | `js/wasm-abi.js` | loads a module and moves bytes in and out of its memory |
 | `js/sim-fixture.js` | the renderer fixture |
 | `js/voice-wasm.js` | the ear and the voice module |

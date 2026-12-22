@@ -1,5 +1,6 @@
 // The gallery: Mochis from consecutive seeds, side by side, to check how much one differs from the next.
-// URL: ?start=1 (first seed), ?n=24 (how many), ?cols=6, ?calm=1 (no motion), ?pose=idle|tired|lying|speak|turn
+// URL: ?start=1 (first seed), ?n=24 (how many), ?cols=6, ?calm=1 (no motion),
+// ?pose=idle|tired|lying|speak|turn|glad|low|wary|fond (the last four draw a mood or a trust with the hand near)
 
 import * as THREE from '../vendor/three/three.module.js';
 import { lookFromSeed, buildMochi, animateMochi, describeLook } from './look.js';
@@ -74,6 +75,10 @@ function poseAt(t, phase) {
   else if (poseName === 'lying') { pose.lying = 1; pose.asleep = true; pose.needs = [0, 0.7, 0, 0, 0]; }
   else if (poseName === 'speak') pose.speaking = 1;
   else if (poseName === 'turn') pose.head = Math.sin(t * 1.1 + phase) * BODY.headTurn;
+  else if (poseName === 'glad') { pose.mood = 0.95; pose.speed = 0.3; }
+  else if (poseName === 'low') { pose.mood = 0.08; pose.needs = [0, 0, 0.3, 0.6, 0]; }
+  else if (poseName === 'wary') { pose.trust = 0.05; pose.hand = { near: 0.9, bearing: 0.3 }; }
+  else if (poseName === 'fond') { pose.trust = 0.95; pose.mood = 0.8; pose.hand = { near: 0.9, bearing: 0.3 }; }
   else pose.head = Math.sin(t * 0.5 + phase) * 0.35;
   return pose;
 }

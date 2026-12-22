@@ -71,8 +71,9 @@ Mochi keeps two numbers about its life, and its brain takes both as the sense `h
 it: a treat lifts it, a fright lowers it.
 
 **Trust** is what its player's hand and treats were to it. Strokes, treats and a calm hand near
-it raise it. A hand that moves fast near it gives it a fright, and a fright or a hit with the
-hand close lowers it. A new Mochi begins shy, at 0.3.
+it raise it. A hand that comes at it fast gives it a fright, and a fright or a hit with the
+hand close lowers it. A hand that leaves fast, or that moves beside it, is no fright. A new
+Mochi begins shy, at 0.3.
 
 Both are born rules on lived events. What a Mochi does with them is learned from the mother.
 At a low trust it flees the hand at a distance that shrinks as its trust grows, and watches the
@@ -85,13 +86,22 @@ A word the player says leaves a trace, and a memory keeps what followed it (`rec
 spec `mind.recall`). The brain takes what the memory holds for the word on the ear as the sense
 `recall`.
 
-**A trick.** When a treat comes within 3.6 seconds of a word, what Mochi did since the word is
-bound to it: a tape of six stretches of 0.4 seconds, the answer of each action slot in each.
-The next time the word is heard the sense shows the tape stretch by stretch, and a brain
-schooled on the mother's rows does what it shows. One treat binds a tape. A treat for a
+**A trick.** When a treat comes within 3.6 seconds of a word, a trick is bound to the word: a
+tape of six stretches of 0.4 seconds, the answer of each action slot in each. A treat marks
+acts: a hop, a take, a let go, a sound of its own, lying down. Where the window holds such
+acts, the trick is those acts on a resting body, from the first of them to the last. Where it
+holds none, the trick is the way Mochi moved before the treat, its drive and its turn. The next
+time the word is heard the sense shows the tape stretch by stretch from its first act, and a
+brain schooled on the mother's rows does what it shows. One treat binds a tape. A treat for a
 repetition deepens it, a repetition with no treat fades it, and a word paid twelve times is
-kept for good. Whatever was done in the paid window is on the tape, a turn of the head as much
-as the hop the player meant.
+kept for good.
+
+A player teaches a word in two ways. The word comes first: Mochi does something within the
+window and the treat binds it. Or the act comes first and the player names it: Mochi hops, the
+player says a word and gives a treat. That word reaches the mind after the hop, since the player
+speaks on seeing it and the ear waits for the word to end. So where a word with no tape was
+followed by no act, its window begins 1.6 seconds ahead of the word. A word that shows its tape
+is paid for what was done since it was heard.
 
 **A name.** A word said while Mochi's eyes rest on a thing the hand is at names that kind of
 thing. After three such hearings the word wants the thing: the sense shows the kind until a
@@ -102,7 +112,16 @@ thing of it is reached, and the mother's habit is to go to it and take what can 
 The memory is a born structure. What it holds is lived, and doing what it shows is learned in
 the nursery, where every life holds words with tapes and names from its first moment. The gene
 `recall=False` leaves the sense at "nothing recalled", for a brain that has the pay of its
-treats alone to bind a word to an act.
+treats alone to bind a word to an act. `python nursery/recall_check.py` checks the binding on
+scripted moments: a hop named as it happens, a turn, a take that took nothing, a late treat.
+
+### A living pet in the page's room
+
+`python nursery/bridge.py --brain brain.npz` serves the page and runs the reference mind with a
+brain of the library behind it, so a schooled brain lives in the room of the page before the
+mind is ported. `--mother` lets the mother move the body, and the page says so in a label.
+`web/README.md` describes the bridge, and `python nursery/bridge.py --check` checks its frame
+and its readings against the room itself.
 
 ### Words
 

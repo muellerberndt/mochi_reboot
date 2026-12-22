@@ -8,14 +8,14 @@ The Python here is the reference for the Rust mind the page runs (`mind/`). One 
    head;
 4. the moment's pay is the room's (meal, treat, stroke, sleep, hit), the curiosity pay
    (boredom falls with the surprise on the map, and that fall is paid as a meal is by hunger)
-   and a fright where the hand moves fast near the body;
+   and a fright where the hand comes at the body fast;
 5. its mood and its trust move with what the moment brought, and fill the sense `heart`;
 6. the memory of heard words fills the sense `recall` (`recall.py`);
 7. the brain lives the moment and answers its six slots.
 
 The heart. Mood is how it is with itself: it follows its ease (1 less its heaviest need) and is
 lifted or lowered by every pay. Trust is what the hand and the treats of its player were to it:
-strokes, treats and a calm hand near it raise it, a hand that moves fast near it and a hit with
+strokes, treats and a calm hand near it raise it, a hand that comes at it fast and a hit with
 the hand close lower it. Both are born rules (spec `mind.heart`) on what was lived, and the
 brain takes them as a sense: what a happy, a sad, a trusting or a shy Mochi does is learned
 (`mother.py`). The gene `heart=False` holds both at their first values.
@@ -143,6 +143,7 @@ class Mind:
     def _heart(self, sensed, at: np.ndarray, total: float) -> bool:
         """Mood and trust after this moment. Gives whether the moment held a fright."""
         events = {event["e"] for event in sensed.events}
+        self.recall.happened(events)
         if "treat" in events and self.gene["recall"]:
             self.recall.treat()
         hand = next((s for s in sensed.seen if s["kind"] == KIND["hand"]), None)
@@ -151,9 +152,12 @@ class Mind:
         if hand is not None:
             place = np.asarray(hand["place"], dtype=float)
             distance = float(np.linalg.norm(place - at))
-            if self.hand_at is not None:
-                speed = float(np.linalg.norm(place - self.hand_at)) / MOMENT
-                fright = (speed > FRIGHT["speed"] and distance < FRIGHT["range"]
+            if self.hand_at is not None:   # over the time the room ran since it saw the hand last
+                over = MOMENT * max(1, int(sensed.passed))
+                step, to = place - self.hand_at, at - self.hand_at
+                speed = float(np.linalg.norm(step)) / over
+                nearing = float(step @ to) / max(float(np.linalg.norm(to)), 1e-9) / over
+                fright = (nearing > FRIGHT["speed"] and distance < FRIGHT["range"]
                           and self.since_fright >= FRIGHT["every"])
                 company = (speed < TRUST["slow"] and distance < TRUST["company_range"]
                            and self.since_fright >= TRUST["calm_after"])
@@ -442,7 +446,7 @@ class Mind:
             self.heard[1] += 1
             if self.heard[1] >= self.gene["ear_hold"] + self.gene["ear_echo"]:
                 self.heard = None
-        self.recall.moment(answers, self.reached)
+        self.recall.moment(answers, self.reached, self.said is not None)
         room.act(answers)
         focus = brain.focus
         self.view = {

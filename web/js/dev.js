@@ -4,7 +4,9 @@
 //   the name plate   with the keepsake file, the saved days and the diary
 //   a tool bar       hand, light dot, the closer look, the page's sounds
 //   Mochi's mind     needs, pay and surprise, with the switches of the marks drawn over the room
-//                    (believed places, the focus, the thought bubble, chips of pay)
+//                    (believed places, the focus, the thought bubble, chips of pay); mood and trust
+//                    as two numbers, and who moves the body (the brain, or under a local bridge the
+//                    mother of the nursery), where the mind view holds them
 //   the word chips   a press says a word to Mochi's ear
 //   a line of timings from the two workers
 //
@@ -51,8 +53,10 @@ const PANELS = `
     <div class="mind-head"><h2>Mochi&rsquo;s mind</h2>
       <button id="mind-fold" class="icon-button" type="button" aria-label="Fold the panel" aria-expanded="true"><svg ${ICON} stroke-width="2.2"><path d="M6 14l6-6 6 6"/></svg></button>
     </div>
+    <div id="leader" class="leader" hidden></div>
     <div class="mind-body">
-      <section id="needs-section"><div class="label">Needs</div><div id="needs" class="needs"></div></section>
+      <section id="needs-section"><div class="label">Needs</div><div id="needs" class="needs"></div>
+        <div id="heart" class="mood-trust" hidden title="Mood and trust, each from 0 to 1">Mood <b></b> Trust <b></b></div></section>
       <section id="pay-section"><div class="label">What a moment paid</div>
         <div id="pay-pills" class="pay-pills"></div>
         <canvas id="tape" class="tape" aria-hidden="true"></canvas>
@@ -200,6 +204,16 @@ export async function start(page) {
   });
   view.layers.push(overlays);
   sim.onMind(mindView => overlays.push(mindView));
+  const heart = $('heart'), [mood, trust] = heart.querySelectorAll('b'), leader = $('leader');
+  sim.onMind(mindView => {                                           // shown where the mind view holds them
+    heart.hidden = !(Number.isFinite(mindView.mood) && Number.isFinite(mindView.trust));
+    if (!heart.hidden) { mood.textContent = mindView.mood.toFixed(2); trust.textContent = mindView.trust.toFixed(2); }
+    leader.hidden = !mindView.leader;
+    if (leader.hidden) return;
+    // the teacher's behaviour is never taken for the brain's: the line names who moves the body
+    const text = mindView.leader === 'mother' ? `The mother moves the body${mindView.doing ? `: ${mindView.doing}` : ''}` : 'The brain moves the body';
+    if (leader.textContent !== text) { leader.textContent = text; leader.dataset.leader = mindView.leader; }
+  });
   const foldMind = folded => {
     mind.classList.toggle('folded', folded);
     $('mind-fold').setAttribute('aria-expanded', String(!folded));

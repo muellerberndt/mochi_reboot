@@ -16,6 +16,11 @@ mother). A scene places the body and the things, sets the needs, and counts an e
               place with no ball.
   hand        the hand appears: does it come to the hand? The control shows no hand.
   names       a ball named twenty times: what do its records say of the ball?
+  voiced      the word of a ball is said 60 times while its eyes rest on the ball, the word of
+              a block while they rest on the block, and both are set as words of its
+              repertoire. Then it lives on, and at every moment the mind is asked what an
+              utterance would be: how often it is the ball's word with the eyes on the ball, on
+              the block, and on neither.
   pickup      three words said 60, 15 and 3 times in one session: how often each becomes a word
               of its repertoire, and what its utterances are afterwards.
   clicker     a treat after every hop (and in two more lives after every call, and every time
@@ -53,7 +58,7 @@ import time
 import numpy as np
 from cadence import Brain
 
-from contract import FLOOR, KIND, KINDS, SLOT, SLOTS, adapted, look_rows
+from contract import FLOOR, KIND, KINDS, SLOT, SLOTS, adapted, keyed, look_rows
 from flat import Flat
 from keeper import RESTING, Keeper, Trainer, Words
 from mind import Mind
@@ -270,6 +275,58 @@ def names(path, tellings=20):
     knows = float(asked @ word / max(np.linalg.norm(asked), 1e-12)) if asked.any() else 0.0
     return {"told": told[0], "records_say_the_word": round(knows, 3),
             "from": list(getattr(brain.bound, "said_from", []))}
+
+
+def voiced(path, tellings=60, moments=800):
+    brain, mind = fresh(path, 0)
+    room = scene(520)
+    rng = np.random.default_rng(16)
+    said = Words(8)
+    told = {"ball": 0, "block": 0}
+
+    def tell(kind):
+        last = [-10]
+
+        def each(_):
+            thing = mind.attended[0]
+            if (thing is not None and thing["kind"] == KIND[kind] and mind.heard is None
+                    and mind.moments - last[0] >= 8 and told[kind] < tellings):
+                mind.hear(said.take(KIND[kind]))
+                told[kind] += 1
+                last[0] = mind.moments
+        return each
+
+    place = face(room, rng, 0.8)
+    room.add("ball", place, hue=1.0)
+    mind.move(room)
+    live(mind, room, 24 * tellings, hold=True, each=tell("ball"),
+         until=lambda _: told["ball"] >= tellings)
+    room.heading = float(room.heading + np.pi)          # the ball behind it, a block before it
+    room.add("block", np.clip(ahead_of(room, 0.8), 0.3, np.array(FLOOR) - 0.3), hue=4.0)
+    live(mind, room, 24 * tellings, hold=True, each=tell("block"),
+         until=lambda _: told["block"] >= tellings)
+    keys = {kind: keyed(adapted(said.mean(KIND[kind]))) for kind in told}
+    for kind in told:            # both held as words, as a life that heard them this often leaves them
+        k = mind.repertoire._like(adapted(said.mean(KIND[kind])))
+        if k is not None:
+            mind.repertoire.word[k] = True
+    taken = {kind: mind.repertoire.of(adapted(said.mean(KIND[kind]))) is not None for kind in told}
+    counts = {where: {} for where in ("eyes_on_ball", "eyes_on_block", "eyes_elsewhere")}
+
+    def probe(_):
+        thing = mind.attended[0]
+        kind = None if thing is None else int(thing["kind"])
+        where = ("eyes_on_ball" if kind == KIND["ball"] else
+                 "eyes_on_block" if kind == KIND["block"] else "eyes_elsewhere")
+        code, what = mind._utter(mind.now[0])
+        if what == "word":
+            key = keyed(code)
+            what = next((f"word_of_{k}" for k, w in keys.items() if float(key @ w) >= 0.75),
+                        "another_word")
+        counts[where][str(what)] = counts[where].get(str(what), 0) + 1
+
+    live(mind, room, moments, each=probe)
+    return {"told": told, "taken_up": taken, **counts}
 
 
 def pickup(path, sessions=40, free=1500):
@@ -600,6 +657,7 @@ TESTS = {
     "new_toy": lambda p, n: {"ball": new_toy(p, n, True), "no_ball": new_toy(p, n, False)},
     "hand": lambda p, n: {"hand": hand(p, n, True), "no_hand": hand(p, n, False)},
     "names": lambda p, n: names(p),
+    "voiced": lambda p, n: voiced(p),
     "pickup": lambda p, n: pickup(p),
     "clicker": lambda p, n: {f"{trick}{'' if treats else '_no_treats'}": clicker(p, trick, treats)
                              for trick in ("hop", "speak", "lie") for treats in (True, False)},

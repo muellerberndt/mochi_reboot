@@ -203,6 +203,8 @@ export function create(emit) {
     const view = {
       focus, believed, surprise: [round(0.25 + 0.2 * Math.sin(t * 1.3) + (events.length ? 0.4 : 0)), 0.3], pay,
       answers: [1, 1, 0, 0, 0, 0], resting: u >= 12 && u < 15.5,
+      // mood and trust run through their ranges, at paces of their own, to exercise the drawing of both
+      mood: round(0.5 - 0.5 * Math.cos((t / 16) * Math.PI * 2)), trust: round(tri(t / 22)), fright: false,
     };
     if (events.some(event => event.e === 'said')) view.said = { code: new Array(EAR_CODE).fill(0), source: 'fixture' };
     recalledIn -= 0.1;

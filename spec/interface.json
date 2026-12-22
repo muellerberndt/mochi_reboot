@@ -415,11 +415,11 @@
         "about": "A number from 0 to 1: what the hand and the treats of its player were to it. It moves toward 1 by the share `stroke` of the gap at a moment of a stroke, by `treat` at a treat, and by `company` at a moment the hand is in view within `company_range` metres, slower than `slow` metres a second, with no fright in the last `calm_after` moments. It moves toward 0 by the share `fright` at a fright and by `hurt` at a hard hit while the hand is in view within `hurt_range` metres."
       },
       "fright": {
-        "speed": 1.2,
+        "speed": 2.0,
         "range": 0.7,
         "every": 10,
         "pay": -0.3,
-        "about": "A fright: the hand in view at two moments in a row, moving faster than `speed` metres a second within `range` metres of the body. At most one in `every` moments. It pays `pay`."
+        "about": "A fright: the hand in view at two moments the mind was given one after the other, nearing the body faster than `speed` metres a second, its later place within `range` metres of the body. The nearing is the hand's way between the two places measured along the line from its earlier place to the body, over the time the room ran between them. A hand that leaves, or that moves beside the body, is no fright at any speed, and a mind that was given no moment in between reads the same hand no faster. At most one in `every` moments. It pays `pay`."
       },
       "about": "Mood and trust are born rules with these constants. What moves them is lived. The brain takes both as the sense `heart`."
     },
@@ -427,6 +427,7 @@
       "bins": 6,
       "bin": 4,
       "pay_window": 36,
+      "before": 16,
       "gain": 0.6,
       "rate": 0.3,
       "fade": 0.85,
@@ -439,7 +440,7 @@
       "want": 80,
       "arrive": 0.3,
       "familiar": 3.0,
-      "about": "A memory of what followed a heard word, kept by the traces of the repertoire. A word opens a window of `bins` stretches of `bin` moments. A treat within `pay_window` moments of the word binds what was done in the window so far: for each stretch and slot the answer given (a hop, a spoken answer, a take or a let go count for their stretch where given at one moment of it; the other slots give their most frequent answer). The first paid window is taken as it was; a later one moves the tape toward it by `rate`. The binding's hold moves toward 1 by `gain` of the gap at every paid window. A window in which the tape was shown and no treat came takes the hold to `fade` times itself, and never under `floor_per_paid` times the paid windows so far, at most `floor_most`: a word paid twelve times is kept for good. The sense `recall` shows the tape of the word on the ear, stretch by stretch, times the hold; a slot counts as shown at `show` or more. A word names a kind: at a hearing while the eyes rest on a thing the hand is at (within `show_range` metres; the hand and the light name nothing), the word's tally of that kind moves toward 1 by `name_rate` and its other tallies toward 0. A word that holds no shown acts and has a tally of `name_show` or more wants that kind for `want` moments, or until a thing of the kind lies within `arrive` metres or is in the mouth. A word that holds neither acts nor a name wants the hand. A word that names a kind takes no acts, and a word with shown acts takes no name."
+      "about": "A memory of what was paid with a heard word, kept by the traces of the repertoire. A word opens a window. A treat within `pay_window` moments of the word binds the trick of the window to the word, as a tape of `bins` stretches of `bin` moments. A treat marks acts: a hop, a take and a let go that took place (the room's events `hopped`, `took`, `dropped` mark the moment of the answer before them), an utterance of its own that began, and the answer to lie down. Where the window holds marked acts the trick is those acts on a resting body (drive stay, turn none), from the first marked moment to the last, and its last `bins` stretches where it is longer. Where it holds none the trick is the drive and the turn over the last `bins` stretches before the treat, the other slots at rest. By stretch and slot the tape takes the answer given (a hop, a spoken answer, a take or a let go count for their stretch where given at one moment of it; the other slots give their most frequent answer). The window begins at the word. Where the word showed no tape as it was heard and no marked act followed it, the window begins `before` moments ahead of the word, since a word said for an act reaches the mind after the act. The first paid window is taken as it was; a later one moves the tape toward it by `rate`, and a stretch of the tape past the end of the later trick moves toward nothing by `rate`. The binding's hold moves toward 1 by `gain` of the gap at every paid window. A window in which the tape was shown and followed and no treat came takes the hold to `fade` times itself, and never under `floor_per_paid` times the paid windows so far, at most `floor_most`: a word paid twelve times is kept for good. A tape counts as followed where half or more of its acts (its answers that are no rest; every answer of a tape of rest alone) were given in their stretches. The sense `recall` shows the tape of the word on the ear, stretch by stretch from the word on, times the hold; a slot counts as shown at `show` or more. A word names a kind: at a hearing while the eyes rest on a thing the hand is at (within `show_range` metres; the hand and the light name nothing), the word's tally of that kind moves toward 1 by `name_rate` and its other tallies toward 0. A word that holds no shown acts and has a tally of `name_show` or more wants that kind for `want` moments, or until a thing of the kind lies within `arrive` metres or is in the mouth. A word that holds neither acts nor a name wants the hand. A word that names a kind takes no acts, and a word with shown acts takes no name."
     }
   },
   "player": {

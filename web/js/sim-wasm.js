@@ -97,9 +97,16 @@ const FIRST_ROOM = { difficulty: 0.3 };
 //                    curiosity pay; the room applies them when they arrive
 //
 // Scenes, mind views, senses and brains travel as transferred buffers.
+//
+// With ?bridge=1 in the address, sim-bridge.worker.js takes the mind worker's place and speaks the same
+// messages: the mind runs in a local process (nursery/bridge.py), a tool for work on the interactions.
+// There &pace=0.5 runs the room at half its speed, so that a mind that takes up to a fifth of a second
+// for a moment is given every moment.
 
 import { CLOCK, EAR_CODE, playerLine, takeLayout } from './contract.js';
 
+const BRIDGE = new URLSearchParams(location.search).get('bridge') === '1';
+const PACE = BRIDGE ? Math.min(1, Math.max(0.05, Number(new URLSearchParams(location.search).get('pace')) || 1)) : 1;
 const RUN_WHILE_HIDDEN = false;        // a hidden tab pauses the room; the life goes on when it shows again
 const decoder = new TextDecoder();
 const readJson = bytes => (bytes && bytes.byteLength ? JSON.parse(decoder.decode(new Uint8Array(bytes))) : null);
@@ -144,11 +151,15 @@ export function create(emit) {
   async function check() {
     const missing = [];
     let detail = '';
-    for (const key of ['world', 'mind']) {
+    for (const key of BRIDGE ? ['world'] : ['world', 'mind']) {
       try {
         const response = await fetch(FILES[key], { method: 'HEAD', cache: 'no-store' });
         if (!response.ok) { missing.push(FILES[key]); detail = `${FILES[key]}: HTTP ${response.status}`; }
       } catch (error) { missing.push(FILES[key]); detail = `${FILES[key]}: ${error.message}`; }
+    }
+    if (BRIDGE && !missing.length) {
+      const there = await fetch(new URL('../bridge/ping', import.meta.url), { cache: 'no-store' }).then(response => response.json()).then(answer => !!answer && answer.ok === true, () => false);
+      if (!there) return { ok: false, title: 'The bridge does not answer', lines: ['With ?bridge=1 in the address the mind runs in a local process, and none answers at this address.', 'Start nursery/bridge.py and open the address it prints.'], detail: '' };
     }
     return missing.length ? { ok: false, ...missingReport(missing, detail) } : { ok: true };
   }
@@ -158,7 +169,7 @@ export function create(emit) {
     return new Promise((resolve, reject) => {
       const link = new MessageChannel();
       world = new Worker(new URL('./sim-world.worker.js', import.meta.url), { type: 'module' });
-      mind = new Worker(new URL('./sim-mind.worker.js', import.meta.url), { type: 'module' });
+      mind = new Worker(new URL(BRIDGE ? './sim-bridge.worker.js' : './sim-mind.worker.js', import.meta.url), { type: 'module' });
       let ready = 0, done = false;
       let layout = null;
       const failed = (who, reason) => {
@@ -198,7 +209,7 @@ export function create(emit) {
       mind.onerror = event => failed('mind', event.message || 'The mind worker did not load.');
       const at = name => new URL(`../${FILES[name]}`, import.meta.url).href;
       world.postMessage({ type: 'init', url: at('world'), names: EXPORTS.world, seed, room: typeof room === 'string' ? room : null, firstRoom: FIRST_ROOM,
-        hz: CLOCK.physicsHz, stepsPerMoment: CLOCK.stepsPerMoment, port: link.port1 }, [link.port1]);
+        hz: CLOCK.physicsHz * PACE, stepsPerMoment: CLOCK.stepsPerMoment, port: link.port1 }, [link.port1]);
       const brainCopy = brain ? (brain instanceof ArrayBuffer ? brain.slice(0) : brain) : null;
       mind.postMessage({ type: 'init', url: at('mind'), names: EXPORTS.mind, seed, brain: brainCopy, newborn: FILES.newborn ? at('newborn') : null, port: link.port2 },
         brainCopy instanceof ArrayBuffer ? [link.port2, brainCopy] : [link.port2]);
