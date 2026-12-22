@@ -205,6 +205,8 @@ export function create(emit) {
       answers: [1, 1, 0, 0, 0, 0], resting: u >= 12 && u < 15.5,
       // mood and trust run through their ranges, at paces of their own, to exercise the drawing of both
       mood: round(0.5 - 0.5 * Math.cos((t / 16) * Math.PI * 2)), trust: round(tri(t / 22)), fright: false,
+      // for four seconds of every twelve a word wants the first thing the map believes in
+      recall: { acts: {}, wanted: believed.length && t % 12 < 4 ? believed[0].kind : null, word: t % 12 < 2.4, event: null },
     };
     if (events.some(event => event.e === 'said')) view.said = { code: new Array(EAR_CODE).fill(0), source: 'fixture' };
     recalledIn -= 0.1;

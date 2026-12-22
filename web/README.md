@@ -44,6 +44,8 @@ The page shows the room, one big button and two small icons, and no text beside 
 
 Sound starts with the first press of the pointer or of a key.
 
+What Mochi's mind holds shows in the room and nowhere else. Its mood and its trust are in its body: the step, the ears, the lids, how it holds itself before your hand. A fright, a stroke, a treat, a word it knows and a trick that was bound each have a move of their own. While a word it hears names a thing, a small cloud above its head shows that thing.
+
 ### The panels of `?dev=1`
 
 With `?dev=1` in the address the page adds the panels for work on Mochi: the name plate with the keepsake file, the saved days and the diary; a tool bar with the light dot (L), the closer look (Z, or the mouse wheel) and the switch for the page's sounds; the word chips; the "Mochi's mind" panel with its switches for the marks in the room (believed places, focus, thought bubble, chips of pay); and a line of timings from the two workers. Under the flag H gives the hand back and T opens the toy box.

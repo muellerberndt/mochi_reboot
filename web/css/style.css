@@ -126,6 +126,13 @@ a { color: var(--coral-deep); }
 .spark { position: fixed; left: 0; top: 0; z-index: 19; pointer-events: none; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--butter); animation: spark 0.6s ease-out forwards; }
 @keyframes spark { 0% { transform: translate(0, 0) scale(1); opacity: 1; } 100% { transform: translate(var(--dx), var(--dy)) scale(0.2); opacity: 0; } }
 
+/* ---- the thing a heard word names, in a small cloud above Mochi's head ---- */
+.thought { position: absolute; left: 0; top: 0; width: 64px; height: 58px; margin: -118px 0 0 -32px; pointer-events: none; opacity: 0; transition: opacity 0.25s; will-change: transform; }
+.thought.on { opacity: 1; }
+.thought::before { content: ""; position: absolute; inset: 0; border-radius: 46% 54% 52% 48% / 55% 50% 50% 45%; background: #fff; box-shadow: 0 4px 14px rgba(120, 72, 52, 0.2); }
+.thought::after { content: ""; position: absolute; width: 11px; height: 11px; left: 27px; bottom: -15px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(120, 72, 52, 0.18); }
+.thought img { position: absolute; left: 9px; top: 7px; width: 46px; height: 44px; object-fit: contain; }
+
 /* ---- marks of the room's events that float over it: a heart, a note, a z, a bump ---- */
 .float { position: absolute; left: 0; top: 0; pointer-events: none; font-weight: 900; white-space: nowrap; animation: rise 1.5s ease-out forwards; text-shadow: 0 1px 0 #fff, 0 0 6px #fff; }
 .float.zed { font-size: 20px; color: var(--lilac); animation-duration: 2.4s; }

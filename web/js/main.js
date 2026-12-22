@@ -16,7 +16,8 @@ import { loadVoice } from './voice-wasm.js';
 import { Sound, Ear } from './audio.js';
 import { lookFromSeed, freshSeed } from './look.js';
 import * as storage from './storage.js';
-import { STOCK_COLOUR, EAR_CODE } from './contract.js';
+import { STOCK_COLOUR, EAR_CODE, kindName } from './contract.js';
+import { kindThumb } from './thumbs.js';
 import { $, pressTreat, flyTreat, buildToyBox, showTrouble } from './ui.js';
 
 const query = new URLSearchParams(location.search);
@@ -85,6 +86,7 @@ sim.onScene(scene => {
 });
 sim.onMind(mind => {
   view.pushMind(mind);
+  showThought(mind);
   if (mind.said && hooks.voice) hooks.voice(mind.said.code, mind.said.source);
   const label = $('bridge-label');                 // under ?bridge=1 a label names who moves the body
   if (BRIDGE && mind.leader && label.dataset.leader !== mind.leader) {
@@ -93,8 +95,30 @@ sim.onMind(mind => {
     label.lastChild.textContent = mind.leader === 'mother' ? 'her answers move the body, the brain watches' : 'the mind runs in nursery/bridge.py';
   }
 });
+// The thing a heard word names: while the memory of words wants a kind, its picture stands in a
+// small cloud above Mochi's head, with the look of the one it believes in where it knows one.
+const thought = $('thought');
+let thoughtKey = '';
+function showThought(mind) {
+  const wanted = mind.recall ? mind.recall.wanted : null;
+  const kind = wanted == null ? null : kindName(wanted);
+  if (!kind || kind === 'hand' || kind === 'other') { thought.classList.remove('on'); return; }
+  const believed = (mind.believed || []).find(thing => kindName(thing.kind) === kind);
+  const look = believed && believed.look ? believed.look.map(v => Math.round(v * 8) / 8) : null;
+  const key = `${kind}|${look ? look.slice(0, 5).join(',') : ''}`;
+  if (key !== thoughtKey) { thoughtKey = key; thought.querySelector('img').src = kindThumb(kind, look, 104); }
+  thought.classList.add('on');
+}
+view.layers.push({
+  frame() {
+    if (!thought.classList.contains('on')) return;
+    const at = view.mochiPage();
+    if (at) thought.style.transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)`;
+  },
+});
+
 sim.onError(report => {
-  live = false; input.active = false; $('treat').disabled = true;
+  live = false; input.active = false; $('treat').disabled = true; thought.classList.remove('on');
   showTrouble(report, !FIXTURE);
 });
 view.onEvent = event => {
