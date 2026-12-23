@@ -1,14 +1,20 @@
 // The player's hand on the room: the pointer becomes player messages.
 //
-//   the hand     the pointer is the hand at all times. Moving over the room sends `hand`: held up
+//   the hand     the pointer is the hand at all times, drawn as the pointer itself: what it is over and
+//                can take (a thing, Mochi) is outlined. Moving over the room sends `hand`: held up
 //                while it only looks, set down on what is under it while the button is pressed.
 //                Moving slowly over Mochi sends `stroke`
 //   a tap        a press let go in one place: on a thing it sends `poke` (a lever gives its food, a
-//                bell rings, a lamp and a radio switch, a wind-up mouse runs), on Mochi `stroke`
+//                bell rings, a lamp and a radio switch, a wind-up mouse runs), on Mochi `stroke`, on
+//                the floor a knock (`onKnock`), which Mochi turns to
 //   a carry      a press that moves, or one that is held: a toy follows the pointer (`move`), and
 //                Mochi is taken off the floor and carried (`lift`). A toy let go while it moves
 //                fast is thrown (`toss`), a toy let go over the toy box goes back in (`remove`),
 //                and Mochi let go is set down (`lift` with no place)
+//   a string     a carry of a ball on a string, from the ball or from its string's end, holds the string's
+//                end STRING.hold above the floor under the pointer (`swing`): the ball hangs from it and
+//                swings as the hand moves. Let go, the string drops (`swing` with no place); over the
+//                toy box it goes back in. Mochi taking the ball in its mouth takes it from the hand
 //   placing      a toy from the toy box follows the pointer and `add` is sent where it is let go
 //   light tool   with ?dev=1: the pointer on the floor sends `light`, and {at: null} when it leaves
 //
@@ -16,7 +22,7 @@
 // Mochi or a thrown toy does is the room's business.
 
 import * as THREE from '../vendor/three/three.module.js';
-import { BODY, HAND, ROOM } from './contract.js';
+import { BODY, HAND, ROOM, STRING } from './contract.js';
 import { clampToRoom } from './room.js';
 import { buildThing, sizeScale } from './things.js';
 
@@ -42,12 +48,12 @@ export class Input {
     this.tool = 'hand';
     this.pointer = null;              // {x, y, down, type, moved}
     this.press = null;                // {x, y, at, id, point} or {x, y, at, mochi}: down, and a tap so far
-    this.drag = null;                 // a toy {id, height, dx, dz, rest, top, lifted, trail} or {mochi, pos}
+    this.drag = null;                 // a toy {id, height, dx, dz, rest, top, lifted, trail}, {mochi, pos} or a string {id, string, pos}
     this.placing = null;              // {kind, look, scale, preview, armed}
     this.handSent = null; this.lightSent = null;
     this.strokeIn = 0; this.handBefore = null; this.handSpeed = 0;
     this.active = false;              // true while scenes flow
-    this.onToyPlaced = null; this.onToyRemoved = null;
+    this.onToyPlaced = null; this.onToyRemoved = null; this.onKnock = null;
 
     canvas.addEventListener('pointermove', e => this.move(e));
     canvas.addEventListener('pointerdown', e => this.down(e));
@@ -57,7 +63,11 @@ export class Input {
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     window.addEventListener('blur', () => this.leave());
     // the hand that holds Mochi says so by the clock, whether frames are drawn or not
-    setInterval(() => { const drag = this.drag; if (drag && drag.mochi && drag.pos) this.sim.send({ lift: { pos: drag.pos } }); }, LIFT_EVERY * 1000);
+    setInterval(() => {
+      const drag = this.drag;
+      if (drag && drag.mochi && drag.pos) this.sim.send({ lift: { pos: drag.pos } });
+      if (drag && drag.string && drag.pos) this.sim.send({ swing: { id: drag.id, pos: drag.pos } });   // so does the hand on a string
+    }, LIFT_EVERY * 1000);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.leave(); });
     window.addEventListener('pointermove', e => {
       if (e.pointerType === 'mouse') room.lean((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
@@ -99,6 +109,7 @@ export class Input {
     const at = performance.now();
     if (hit.mochi) this.press = { x: e.clientX, y: e.clientY, at, mochi: true };
     else if (hit.thing != null && MOVABLE(hit.kind)) this.press = { x: e.clientX, y: e.clientY, at, id: hit.thing, point: hit.point };
+    else if (hit.thing == null && hit.floor && hit.floor[0] >= 0 && hit.floor[0] <= ROOM.w && hit.floor[1] >= 0 && hit.floor[1] <= ROOM.d) this.press = { x: e.clientX, y: e.clientY, at, floor: hit.floor };
     if (this.press) { try { this.canvas.setPointerCapture(e.pointerId); } catch { /* a pointer that is gone */ } }
   }
 
@@ -114,6 +125,7 @@ export class Input {
   /** A press let go in one place: the hand's finger on a thing, a pat on Mochi. */
   tap(press) {
     if (press.mochi) { this.strokeIn = STROKE_EVERY; this.sim.send({ stroke: {} }); }
+    else if (press.floor) { if (this.onKnock) this.onKnock(press.floor.map(round)); }
     else this.sim.send({ poke: { id: press.id } });
   }
 
@@ -121,11 +133,17 @@ export class Input {
   grip() {
     const press = this.press;
     this.press = null;
-    if (!press) return;
+    if (!press || press.floor) return;                // a press on the floor that is held knocks nothing
     if (press.mochi) this.drag = { mochi: true, pos: null };
     else {
       const record = this.view.thing(press.id);
       if (!record) return;
+      if (record.tether) {                              // a ball on a string: the hand takes the string
+        this.drag = { id: press.id, string: true, pos: null };
+        this.box.classList.add('taking');
+        this.canvas.classList.add('grabbing');
+        return;
+      }
       const centre = record.root.position, height = press.point ? press.point[1] : centre.y;
       const on = this.room.onPlane(press.x, press.y, height) || centre;
       // `rest`: where the toy's middle is when it stands on the floor; `top`: how high it reaches there
@@ -158,6 +176,7 @@ export class Input {
     this.canvas.classList.remove('grabbing');
     this.box.classList.remove('taking', 'over');
     if (drag.mochi) { this.sim.send({ lift: { pos: null } }); return; }                                        // set Mochi down
+    if (drag.string && !remove) { this.sim.send({ swing: { id: drag.id, pos: null } }); return; }               // the string drops
     if (remove) { this.sim.send({ remove: { id: drag.id } }); this.onToyRemoved && this.onToyRemoved(drag.id); return; }
     if (drag.lifted && x != null) {
       const at = this.dragPlace(drag, x, y);
@@ -199,8 +218,16 @@ export class Input {
   frame(dt) {
     const p = this.pointer;
     this.strokeIn = Math.max(0, this.strokeIn - dt);
-    this.canvas.classList.toggle('tool-hand', this.active && this.tool === 'hand' && !this.placing && !!this.view.hand.visible);
     this.canvas.classList.toggle('tool-light', this.active && this.tool === 'light' && !this.placing);
+    // what the pointer is over and can take is outlined, and the pointer shows a hand that can grip
+    const drag = this.drag, press = this.press;
+    let hover = drag ? (drag.mochi ? 'mochi' : drag.id) : press ? (press.mochi ? 'mochi' : press.id) : null;
+    if (hover == null && p && this.active && this.tool === 'hand' && !this.placing) {
+      const hit = this.view.pick(p.x, p.y);
+      hover = hit.mochi ? 'mochi' : hit.thing != null && MOVABLE(hit.kind) ? hit.thing : null;
+    }
+    this.view.setHover(this.active ? hover : null);
+    this.canvas.classList.toggle('can-grab', this.active && hover != null && !drag);
     if (!p || !this.active) { this.press = null; this.endDrag(false); this.view.localHand = null; return; }
 
     if (this.placing) { if (p.moved) this.preview(p.x, p.y); p.moved = false; this.view.localHand = null; return; }
@@ -214,6 +241,22 @@ export class Input {
         drag.pos = at;
         this.sim.send({ lift: { pos: at } });
         this.setHand([at[0], CARRY + BODY.radius + HAND.radius + 0.03, at[2]], true);
+      }
+      p.moved = false;
+      return;
+    }
+
+    if (this.drag && this.drag.string) {
+      // a ball on a string: its end is held under the pointer, STRING.hold above the floor
+      const drag = this.drag, record = this.view.thing(drag.id);
+      if (!record || record.held || !record.tether) { this.endDrag(false); p.moved = false; return; }   // gone, or in Mochi's mouth
+      this.box.classList.toggle('over', this.overBox(p.x, p.y));
+      const on = p.moved || !drag.pos ? this.room.onPlane(p.x, p.y, STRING.hold) : null;
+      if (on) {
+        const [x, z] = clampToRoom(on.x, on.z, 0.03);
+        drag.pos = [round(x), STRING.hold, round(z)];
+        this.sim.send({ swing: { id: drag.id, pos: drag.pos } });
+        this.setHand(drag.pos, false);                // held up: the hand touches nothing in the room
       }
       p.moved = false;
       return;
@@ -293,7 +336,10 @@ export class Input {
   }
 
   // ---- a new toy from the toy box ----
-  /** Begin placing a toy: {kind, look, scale, extent}. It follows the pointer until it is set down or cancelled. */
+  /**
+   * Begin placing a toy: {kind, look, scale, extent}, and from the toy box `thing`, the kind of thing the toy is,
+   * and `add`, what more `add` says of it. It follows the pointer until it is set down or cancelled.
+   */
   beginPlace(toy) {
     this.cancelPlace();
     const unit = buildThing(toy.kind, toy.look);
@@ -326,7 +372,7 @@ export class Input {
     const at = this.preview(x, y);
     if (!at) return false;
     const pos = [round(at[0]), round(placing.extent[1] / 2), round(at[1])];
-    this.sim.send({ add: { kind: placing.kind, pos, look: placing.look, scale: placing.scale } }).then(reply => this.onToyPlaced && this.onToyPlaced(placing.kind, reply));
+    this.sim.send({ add: { kind: placing.thing || placing.kind, pos, look: placing.look, scale: placing.scale, ...(placing.add || {}) } }).then(reply => this.onToyPlaced && this.onToyPlaced(placing.kind, reply));
     this.cancelPlace();
     return true;
   }

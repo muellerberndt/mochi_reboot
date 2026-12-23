@@ -18,7 +18,11 @@ gives through the adapter of `bridge.py`:
   readings  the two readings the adapter gives as the flat room does, and the codes of the
             needs and the timers
   room      events by name, pay by part, kinds by number
-  mind      the reference mind with a small brain, a few moments over the room through the
+  paw       a hop at a thing within reach in both rooms at mirrored poses: a ball in front leaves
+            along the heading at the same speed, a ball beside, beyond reach or before a lying
+            body stays, a radio switches on and off, a bell rings, a mouse runs along the
+            heading, a lever drops food and a lamp switches
+  mind     the reference mind with a small brain, a few moments over the room through the
             bridge's own `moment`: where it believes a ball is, and the pose it reads; the hand
             held up, moved slowly, moved fast beside the body and away from it, and moved
             fast at it (company, no fright, a fright); the hand picking Mochi up at a low
@@ -39,8 +43,8 @@ import types
 import numpy as np
 
 import bridge
-from contract import (ANSWER, BODY, CELLS, FLOOR, KIND, KINDS, NEEDS, READINGS, SLOT, SPEC, born,
-                      needs_sense, since_sense, wrap)
+from contract import (ANSWER, BODY, CELLS, FLOOR, KIND, KINDS, NEEDS, READINGS, SLOT, SPEC, TASTED,
+                      born, needs_sense, since_sense, wrap)
 from flat import FOV, Flat
 from mind import Mind
 
@@ -72,6 +76,7 @@ SIGNATURES = {
     "world_seen": (_size, [_ptr, _floats, _size]),
     "world_lit": (_size, [_ptr, _bytes, _size]),
     "world_events": (_size, [_ptr, _floats, _size]),
+    "world_scene": (_ptr, [_ptr]),
 }
 
 
@@ -126,6 +131,11 @@ class Native:
 
     def act(self, drive=1, turn=1, hop=0, mouth=1, voice=0, lie=0) -> None:
         self.lib.world_act(self.w, drive, turn, hop, mouth, voice, lie)
+
+    def things(self) -> dict:
+        """The things of the scene by id: their place [x, y, z] and state."""
+        scene = json.loads(text(self.lib, self.lib.world_scene(self.w)))
+        return {thing["id"]: thing for thing in scene["things"]}
 
     def steps(self, count: int = 1) -> None:
         for _ in range(count):
@@ -532,6 +542,112 @@ def room_part(t: Table, lib, layout) -> None:
           all(got[name] == KIND[name] for name in KINDS))
 
 
+# -- paw
+
+PAW_HEADING = 0.4       # the body's heading in the room for the lines of the paw
+
+
+def paw_part(t: Table, lib, layout) -> None:
+    t.part("paw")
+    names = layout["events"]["names"]
+
+    def pair(kind: str, distance: float, bearing: float, lie: int = 0):
+        """A thing of `kind` at a distance and a bearing (to the left) from the body in the native
+        room and in the flat room at the mirrored pose, after both stood for 12 steps."""
+        native = Native(lib, layout, MIDDLE, PAW_HEADING)
+        way = PAW_HEADING + bearing
+        place = [MIDDLE[0] + distance * np.sin(way), MIDDLE[1] + distance * np.cos(way)]
+        ident = native.message(add={"kind": kind, "pos": [place[0], 0.0, place[1]]})["id"]
+        flat = twin(MIDDLE, PAW_HEADING)
+        mine = flat.add(kind, [FLOOR[0] - place[0], place[1]])
+        native.act(lie=lie)
+        native.steps(12)
+        flat.act([1, 1, 0, 1, 0, lie])
+        for _ in range(12):
+            flat._step()
+        native.moment()
+        return native, ident, flat, mine
+
+    def hop(native, ident, flat, mine, steps: int = 40, lie: int = 0):
+        """A hop answered for one step in both rooms, then a body at rest for the other steps.
+        Gives for the flat room and the room: the events as (name, id, value), and how far the
+        thing went and the bearing of its way from the heading, each in its room's own frame."""
+        before_room = np.array(native.things()[ident]["pos"])
+        before_flat = flat.things[mine].at.copy()
+        flat._events = []
+        native.act(hop=1, lie=lie)
+        native.steps(1)
+        native.act(lie=lie)
+        native.steps(steps - 1)
+        flat.act([1, 1, 1, 1, 0, lie])
+        flat._step()
+        flat.act([1, 1, 0, 1, 0, lie])
+        for _ in range(steps - 1):
+            flat._step()
+        e = native.moment()["events"]
+        told = [(names[int(e[k])], int(e[k + 1]), e[k + 2]) for k in range(0, len(e), 3)]
+        own = [(x["e"], x.get("id"), x.get("v")) for x in flat._events]
+        d = np.array(native.things()[ident]["pos"]) - before_room
+        f = flat.things[mine].at - before_flat
+        return ((own, float(np.hypot(f[0], f[1])), wrap(np.arctan2(f[1], f[0]) - flat.heading)),
+                (told, float(np.hypot(d[0], d[2])), wrap(np.arctan2(d[0], d[2]) - PAW_HEADING)))
+
+    def said(events, name):
+        return [(i, None if v is None else round(float(v), 3)) for e, i, v in events if e == name]
+
+    def way(m) -> str:
+        return f"{m[1]:.2f} m at {num(m[2], 2)}"
+
+    by_flat, by_room = hop(*pair("ball", 0.3, 0.5), steps=30)
+    t.row("a ball 0.3 m in front, 0.5 left of the heading: 0.5 s after a hop", way(by_flat),
+          way(by_room), abs(by_flat[2]) < 0.05 and abs(by_room[2]) < 0.05 and by_flat[1] > 0.5
+          and abs(by_flat[1] - by_room[1]) < 0.15)
+    for what, kind, distance, bearing, lie in (
+            ("a ball 0.3 m at 60 degrees left", "ball", 0.3, np.radians(60.0), 0),
+            ("a ball 0.45 m ahead, beyond reach", "ball", 0.45, 0.0, 0),
+            ("a ball 0.3 m ahead of a lying body", "ball", 0.3, 0.0, 1),
+            ("a box 0.4 m ahead, heavier than the body", "box", 0.4, 0.0, 0)):
+        by_flat, by_room = hop(*pair(kind, distance, bearing, lie), steps=30, lie=lie)
+        hops = (len(said(by_flat[0], "hopped")), len(said(by_room[0], "hopped")))
+        t.row(f"{what}: a hop moves it", f"{by_flat[1]:.3f} m, {hops[0]} hop",
+              f"{by_room[1]:.3f} m, {hops[1]} hop",
+              by_flat[1] < 0.01 and by_room[1] < 0.01 and hops == ((0, 0) if lie else (1, 1)))
+    native, ident, flat, mine = pair("radio", 0.3, 0.0)
+    first = hop(native, ident, flat, mine)
+    second = hop(native, ident, flat, mine)
+    got = [[said(x[k][0], "switched") for x in (first, second)] for k in (0, 1)]
+    t.row("a radio 0.3 m ahead: two hops, `switched` on, then off", got[0], got[1],
+          got == [[[(mine, 1.0)], [(mine, 0.0)]], [[(ident, 1.0)], [(ident, 0.0)]]])
+    by_flat, by_room = hop(*pair("bell", 0.3, 0.0))
+    rang = said(by_flat[0], "rang"), said(by_room[0], "rang")
+    t.row("a bell 0.3 m ahead: a hop rings it, and it moves", f"{rang[0]}, {way(by_flat)}",
+          f"{rang[1]}, {way(by_room)}", len(rang[0]) == len(rang[1]) == 1
+          and abs(rang[0][0][1] - rang[1][0][1]) < 1e-3 and by_flat[1] > 0.02 and by_room[1] > 0.02)
+    by_flat, by_room = hop(*pair("mouse", 0.3, 0.5), steps=30)
+    ran = len(said(by_flat[0], "ran")), len(said(by_room[0], "ran"))
+    t.row("a mouse 0.3 m in front, 0.5 left: `ran`, its way 0.5 s after a hop",
+          f"{ran[0]} ran, {way(by_flat)}", f"{ran[1]} ran, {way(by_room)}",
+          ran == (1, 1) and abs(by_flat[2]) < np.pi / 4.0 and abs(by_room[2]) < np.pi / 4.0
+          and by_flat[1] > 0.2 and by_room[1] > 0.2)
+    native, ident, flat, mine = pair("lever", 0.3, 0.0)
+    food = (len(flat.of_kind("food")), sum(x["kind"] == "food" for x in native.things().values()))
+    by_flat, by_room = hop(native, ident, flat, mine)
+    food = (len(flat.of_kind("food")) - food[0],
+            sum(x["kind"] == "food" for x in native.things().values()) - food[1])
+    pressed = said(by_flat[0], "pressed"), said(by_room[0], "pressed")
+    t.row("a lever 0.3 m ahead: a hop presses it", f"{pressed[0]}, {food[0]} piece of food",
+          f"{pressed[1]}, {food[1]} piece of food",
+          len(pressed[0]) == len(pressed[1]) == 1 and food == (1, 1))
+    native, ident, flat, mine = pair("lamp", 0.3, 0.0)
+    by_flat, by_room = hop(native, ident, flat, mine)
+    state = flat.things[mine].on, native.things()[ident]["state"]
+    pressed, switched = said(by_flat[0], "pressed"), said(by_room[0], "switched")
+    t.row("a lamp 0.3 m ahead: a hop switches it",
+          f"on {state[0]}, {pressed} pressed (a bump's name for it here)",
+          f"state {state[1]:.0f}, {switched} switched",
+          state[0] is True and state[1] == 1.0 and len(pressed) == 1 and switched == [(ident, 1.0)])
+
+
 # -- mind
 
 def mind_part(t: Table, lib, layout) -> None:
@@ -802,6 +918,153 @@ def mind_part(t: Table, lib, layout) -> None:
     t.row(f"another word {(int(recall['name_before']) + 4) / 10:.1f} s after it", "names nothing",
           f"tally {late:.2f}", late == 0.0)
 
+    # a spoken take: a key beside the code, which the repertoire compares by the warped likeness
+    from spoken_check import A, A_CUT, code_of
+    from spoken import key_of
+    for keyed_takes in (True, False):
+        held.init({"seed": 7})
+        for frames in (A, A_CUT):
+            message = {"code": list(code_of(frames))}
+            if keyed_takes:
+                message["key"] = key_of(frames).tolist()
+            held.hear(message)
+        traces = len(held.mind.repertoire.codes)
+        if keyed_takes:
+            t.row("a word and the word cut at its start, each with its key", "one trace",
+                  f"{traces} trace{'s' if traces != 1 else ''}", traces == 1)
+        else:
+            t.row("the same two takes with no key", "two traces: their codes lie apart",
+                  f"{traces} trace{'s' if traces != 1 else ''}", traces == 2)
+
+    # likes: what a toy brought moves the taste for its kind
+    liking, delight = SPEC["mind"]["liking"], float(SPEC["mind"]["quirk"]["delight"])
+    held.init({"seed": 7})
+    native = Native(lib, layout)
+    native.ball(0.5, 0.0)
+
+    def liked(before: float, rate: float, goal: float, view: dict) -> float:
+        """The taste after a moment, by the contract's rule in its order."""
+        taste = before + rate * (goal - before)
+        if view["pay"]["curiosity"] >= delight:
+            taste += liking["delight"] * (liking["most"] - taste)
+        return taste + liking["back"] * (held.mind.trait["taste"][TASTED.index(KIND["ball"])] - taste)
+
+    for _ in range(4):
+        native.steps(6)
+        held.moment(native.moment())
+    rests = held.mind._rested()
+    before = float(held.mind.taste[KIND["ball"]])
+    native.message(treat={})
+    native.steps(6)
+    view = held.moment(native.moment())["view"]
+    after = float(held.mind.taste[KIND["ball"]])
+    t.row("a treat with the eyes on a ball 0.5 m away",
+          f"the taste for balls moves toward {liking['most']} by {liking['treat']} of the gap",
+          f"eyes on a {KINDS[rests[0]] if rests[0] is not None else 'nothing'}, {before:.4f} to {after:.4f}",
+          rests[0] == KIND["ball"] and after > before
+          and abs(after - liked(before, liking["treat"], liking["most"], view)) < 1e-9)
+    held.mind.scold()
+    native.steps(6)
+    view = held.moment(native.moment())["view"]
+    feared = float(held.mind.taste[KIND["ball"]])
+    t.row("a sharp sound with the eyes on the ball",
+          f"the taste for balls moves toward {liking['least']} by {liking['fright']} of the gap",
+          f"{after:.4f} to {feared:.4f}", view["fright"] and feared < after
+          and abs(feared - liked(after, liking["fright"], liking["least"], view)) < 1e-9)
+
+    # a bored Mochi wants the toy it likes best, and a wanted kind draws the eyes
+    fancy = SPEC["mind"]["fancy"]
+
+    def bored(boredom: float):
+        held.init({"seed": 7})
+        room = Native(lib, layout)
+        room.lib.world_set_needs(room.w, 0.2, 0.2, boredom, 0.2, 0.0)
+        for kind, way in (("ball", -0.45), ("block", 0.45)):
+            room.message(add={"kind": kind, "pos": [MIDDLE[0] + 0.8 * np.sin(way), 0.0,
+                                                    MIDDLE[1] + 0.8 * np.cos(way)]})
+        held.mind.taste[KIND["ball"]], held.mind.taste[KIND["block"]] = 1.2, 2.0
+        room.steps(6)
+        first = held.moment(room.moment())["view"]
+        room.steps(6)
+        held.moment(room.moment())
+        thing = held.mind.attended[0]
+        return first["fancied"], None if thing is None else int(thing["kind"]), held.mind.sought
+
+    fancied, eyes, sought = bored(0.9)
+    t.row("bored (0.9), a ball and a block in view, the taste for blocks the higher",
+          "it wants the block, and its eyes rest on the block the moment after",
+          f"wants {'nothing' if fancied is None else 'the ' + KINDS[fancied]}, "
+          f"eyes on {'nothing' if eyes is None else 'the ' + KINDS[eyes]}",
+          fancied == KIND["block"] and eyes == KIND["block"] and sought)
+    fancied, eyes, sought = bored(fancy["bored"] - 0.2)
+    t.row(f"the same at a boredom of {fancy['bored'] - 0.2:.1f}", "it wants nothing",
+          f"wants {'nothing' if fancied is None else 'the ' + KINDS[fancied]}",
+          fancied is None and not sought)
+
+    # the orienting reflex (spec `mind.orient`): a bell rung where the eyes saw it, a knock, a
+    # word with a hand in the room; the head turns there with the gene and stays without it
+    def rung(orient: bool, way: float, far: float = 1.0, turn_to: float | None = None):
+        sudden = bridge.Bridge(held.brain, "free", genes={"orient": orient}, traits=False)
+        sudden.init({"seed": 7})
+        room = Native(lib, layout)
+        bell = room.message(add={"kind": "bell", "pos": [MIDDLE[0] + far * np.sin(way), 0.0,
+                                                         MIDDLE[1] + far * np.cos(way)]})["id"]
+        for n in range(6):
+            room.steps(6)
+            sudden.moment({"n": n, **room.moment()})
+        if turn_to is not None:     # the body turns away and the bell lies behind it
+            lib.world_place(room.w, MIDDLE[0], MIDDLE[1], turn_to)
+            for n in range(3):
+                room.steps(6)
+                room.take(sudden.moment({"n": n, **room.moment()}))
+        room.message(poke={"id": bell})
+        room.steps(6)
+        out = sudden.moment(room.moment())
+        return out["head"], out["view"]["orient"]
+
+    way = np.radians(60.0)
+    head, why = rung(True, way)
+    t.row("a bell 1 m away, 60 degrees left, seen and then rung", f"the head turns to {num(way)}",
+          f"{num(head)}, {why}", abs(head - way) < 0.1 and why == "rang")
+    head, why = rung(True, way, turn_to=-1.6)
+    t.row("the same with the body turned away: the bell lies behind", "the head turns left",
+          f"{num(head)}, {why}", head > 1.2 and why == "rang")
+    head, why = rung(False, way)
+    t.row("the bell rung without the gene", "the head stays", f"{num(head)}, {why}",
+          abs(head) < 1e-6 and why is None)
+    head, why = rung(True, 0.0, far=float(SPEC["mind"]["orient"]["own"]) - 0.05)
+    t.row("a bell within reach, rung", "its own doing: the head stays", f"{num(head)}, {why}",
+          abs(head) < 1e-6 and why is None)
+
+    sudden = bridge.Bridge(held.brain, "free", genes={"orient": True}, traits=False)
+    sudden.init({"seed": 7})
+    room = Native(lib, layout)
+    knocked = [MIDDLE[0] + 0.8 * np.sin(-way), MIDDLE[1] + 0.8 * np.cos(-way)]
+    whys, heads = [], []
+    for n in range(5):
+        room.steps(6)
+        if n:
+            sudden.knock({"pos": knocked})
+        out = sudden.moment({"n": n, **room.moment()})
+        whys.append(out["view"]["orient"])
+        heads.append(out["head"])
+    t.row("four knocks on the floor 60 degrees right, one a moment",
+          "the first three take the head there, the fourth is worn off",
+          f"{whys[1:]}, head {num(heads[1])}",
+          whys[1:] == ["knock", "knock", "knock", None] and abs(heads[1] + way) < 0.1)
+    room = Native(lib, layout)
+    sudden.init({"seed": 7})
+    for n in range(4):
+        room.message(hand={"pos": [knocked[0], 0.3, knocked[1]], "down": False})
+        room.steps(6)
+        out = sudden.moment({"n": n, **room.moment()})
+    sudden.hear({"code": list(np.sin(np.arange(208.0)))})
+    room.steps(6)
+    out = sudden.moment(room.moment())
+    t.row("a word, the hand held up 60 degrees right", "the head turns to the hand",
+          f"{num(out['head'])}, {out['view']['orient']}",
+          abs(out["head"] + way) < 0.15 and out["view"]["orient"] == "word")
+
     # the mother leads: her answers move the room's body, and the view names her
     led = bridge.Bridge(held.brain, "free", mother={}, traits=False)
     heading_at = bridge.FIELDS["heading"].start
@@ -853,6 +1116,7 @@ def main() -> int:
     frame_part(t, lib, layout)
     readings_part(t, lib, layout)
     room_part(t, lib, layout)
+    paw_part(t, lib, layout)
     mind_part(t, lib, layout)
     return 1 if t.show() else 0
 

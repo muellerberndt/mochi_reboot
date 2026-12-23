@@ -9,11 +9,12 @@
 
 import { Room } from './room.js';
 import { View } from './view.js';
+import { BrainView } from './brainview.js';
 import { Input } from './input.js';
 import { sim } from './sim.js';
 import { hooks } from './hooks.js';
 import { loadVoice } from './voice-wasm.js';
-import { Sound, Ear } from './audio.js';
+import { Sound, Ear, Gadgets } from './audio.js';
 import { lookFromSeed, freshSeed } from './look.js';
 import * as storage from './storage.js';
 import { STOCK_COLOUR, EAR_CODE, LOUD, kindName } from './contract.js';
@@ -29,7 +30,7 @@ const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const app = $('app'), canvas = $('room'), box = $('toybox-open'), drawer = $('drawer'), mic = $('mic');
 let room, view, input, toybox;
 let dev = null;                                    // the panels of ?dev=1, once dev.js has started
-const sound = new Sound(), ear = new Ear(sound);
+const sound = new Sound(), ear = new Ear(sound), gadgets = new Gadgets(sound);
 let pet = null, live = false, save = null;
 
 // ---------------------------------------------------------------------------------------------------
@@ -42,6 +43,7 @@ try {
   throw error;
 }
 view = new View(room, $('floaters'), { calm: motion.matches });
+const brainView = new BrainView({ host: app, button: $('brain'), view });
 motion.addEventListener('change', () => { view.calm = motion.matches; });
 input = new Input({ canvas, room, view, sim, box, drawer, onChange() { syncToyBox(); if (dev) dev.changed(); } });
 
@@ -86,6 +88,7 @@ sim.onScene(scene => {
 });
 sim.onMind(mind => {
   view.pushMind(mind);
+  brainView.push(mind);
   showThought(mind);
   if (mind.said && hooks.voice) hooks.voice(mind.said.code, mind.said.what);
   const label = $('bridge-label');                 // under ?bridge=1 a label names who moves the body
@@ -121,11 +124,22 @@ sim.onError(report => {
   live = false; input.active = false; $('treat').disabled = true; thought.classList.remove('on');
   showTrouble(report, !FIXTURE);
 });
-view.onEvent = event => {
+// a knock on the floor: heard in the room, and the mind turns to it
+input.onKnock = pos => {
+  sound.knock();
+  view.knock(pos);
+  sim.send({ knock: { pos } });
+};
+view.onEvent = (event, scene) => {
   if (event.e === 'rang') sound.ting(Number(event.v) || 0.7);
   else if (event.e === 'pressed') sound.clack();
+  else if (event.e === 'ate') sound.munch();
   else if (event.e === 'slept' && save) save('sleep');
+  gadgets.event(event, scene);
 };
+// the gadgets' sounds: a radio plays while it is on, a mouse's clockwork runs while it runs, and both stop with a hidden page
+view.layers.push({ frame: () => gadgets.frame(view.now) });
+document.addEventListener('visibilitychange', () => { if (document.hidden) gadgets.hush(); });
 
 // Sound starts with the first press of the pointer or of a key: a browser lets a page play from then on.
 // Every later press wakes it again, should the browser have put it to rest.
@@ -225,9 +239,9 @@ input.onToyRemoved = () => sound.pop(false);
 // the microphone: every utterance ends in a `heard` message. Its icon is the whole of it: off, live,
 // or none to be had (no microphone, no leave to use it, or no ear on this page).
 
-function heard(code, loud = false) {
+function heard(code, loud = false, key = null) {
   if (!code || code.length !== EAR_CODE) { if (loud) sim.send({ heard: { loud: true } }); return; }
-  sim.send({ heard: { code: Array.from(code), loud } });
+  sim.send({ heard: { code: Array.from(code), key: key && key.length ? Array.from(key) : null, loud } });
 }
 // A shout: an utterance at LOUD times the usual level of the voices heard, or more. An utterance's
 // level is that of its louder frames (20 ms each, the ninth of ten by loudness), so the quiet at
@@ -256,7 +270,8 @@ function micState(state) {
 hooks.onUtterance = async (pcm, sampleRate) => {
   mic.classList.remove('heard'); void mic.offsetWidth; mic.classList.add('heard');
   const loud = shout(pcm, sampleRate);
-  if (hooks.utteranceCode) heard(await hooks.utteranceCode(pcm, sampleRate), loud); else if (loud) heard(null, true);
+  if (!hooks.utteranceCode) { if (loud) heard(null, true); return; }
+  heard(await hooks.utteranceCode(pcm, sampleRate), loud, hooks.utteranceKey ? hooks.utteranceKey(pcm, sampleRate) : null);
 };
 ear.onUtterance = (pcm, sampleRate) => hooks.onUtterance && hooks.onUtterance(pcm, sampleRate);
 ear.onLevel = level => mic.style.setProperty('--level', String(Math.min(1, level * 9)));
@@ -273,6 +288,10 @@ if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) micState('n
 
 // ---------------------------------------------------------------------------------------------------
 // keys: the space bar gives a treat, Escape puts the toy box away
+
+// a corner button pressed with the pointer lets go of the focus, so the space bar gives treats again;
+// a button reached with the keyboard keeps it
+for (const button of document.querySelectorAll('.corner .dot')) button.addEventListener('click', event => { if (event.detail) button.blur(); });
 
 window.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -309,6 +328,8 @@ async function plugVoice() {
   hooks.wordSound = speak;
   hooks.wordCode = word => voice.hear(speak(word), voice.rate);
   hooks.utteranceCode = (pcm, sampleRate) => voice.hear(pcm, sampleRate);
+  hooks.wordKey = word => voice.keyOf(speak(word), voice.rate);
+  hooks.utteranceKey = (pcm, sampleRate) => voice.keyOf(pcm, sampleRate);
   let busyUntil = 0;                                           // one voice at a time, however often `said` arrives
   hooks.voice = code => {
     const at = performance.now();

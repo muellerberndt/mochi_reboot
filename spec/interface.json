@@ -33,6 +33,9 @@
     "hop_height": 0.28,
     "reach": 0.22,
     "carry_mass": 0.35,
+    "paw_speed": 1.8,
+    "paw_mass": 0.1,
+    "paw_cone_deg": 45,
     "eye_height": 0.14,
     "field_of_view_deg": 150,
     "sight_range": 5.0,
@@ -274,7 +277,7 @@
       2
     ],
     "count": 15,
-    "note": "The head has no slot. It turns to the bearing the brain's focus gives, at most head_turn_deg from the body's heading. 'take' closes the mouth on what lies within reach ahead: food is eaten, a thing no heavier than carry_mass is carried."
+    "note": "The head has no slot. It turns to the bearing the brain's focus gives, at most head_turn_deg from the body's heading. 'take' closes the mouth on what lies within reach ahead: food is eaten, a thing no heavier than carry_mass is carried. A hop at a thing within reach is a paw. As the hop leaves the floor, the nearest thing in front that a paw works or moves takes it: over the floor its middle lies nearer to the body's middle than radius plus its own radius plus reach, within paw_cone_deg of the body's heading. A radio and a lamp switch, a lever is pressed, a bell rings, and a wind-up mouse runs along the heading. A ball, a block, a bell, a mouse, a box, a ramp or a thing of kind other that is no heavier than the body's mass leaves along the body's heading at paw_speed times the smaller of 1 and paw_mass over its mass. Food, a treat, the bowl and the bed take no paw. Each hop paws once, and the body's touch of the pawed thing works nothing more until its feet are down again. Lying, in the hand and in the air there is no hop and no paw."
   },
   "needs": {
     "hunger": {
@@ -315,7 +318,7 @@
     "fields": {
       "t": "seconds of this life",
       "mochi": "pos [x, y, z], quat [x, y, z, w], head (radians to the left), mouth (0 empty, 1 holding, 2 biting), lying, air, lifted (the hand holds it off the floor), needs [5], speaking",
-      "things": "list of {id, kind, pos, quat, scale [x, y, z], look [8], held, state}",
+      "things": "list of {id, kind, pos, quat, scale [x, y, z], look [8], held, state}; a ball on a string adds tether [x, y, z], the middle of the string's end, and string, its length in metres from the end to the ball's surface",
       "hand": "{pos, down, treat} or null",
       "light": "[x, z] or null",
       "events": "list of {e, id, v} since the last frame: ate, took, dropped, hopped, landed, hit, rang, pressed, treat, stroke, slept, woke, said, heard, sound (a radio plays), switched (a lamp or a radio), ran (a wound-up mouse), lifted (the hand took Mochi off the floor)"
@@ -335,6 +338,9 @@
       "born": "in some views: the traits this Mochi was born with (mind.traits), the taste as a number by kind of toy",
       "fright": "true at a moment of a fright",
       "recall": "{word, acts, wanted, event}: what the memory of heard words shows for the word on the ear (mind.recall); event is bound, stopped, faded, named or null",
+      "quirk": "{kind, event, at} or null: the kind of toy whose quirk shows at this moment, what happened to a quirk at it (bound, own, stopped, faded or null) and the kind it happened to (mind.quirk); null with the gene `quirks` off",
+      "fancied": "the kind its own liking made it want at this moment (mind.fancy), else null",
+      "likes": "the taste for each kind of toy at this moment, by kind name (mind.liking); told with `born`",
       "shown": "the kind the hand shows at this moment, or null (mind.recall)",
       "recalled": "{moment, strength} when the recall memory reads a kept moment",
       "resting": "true while the moment is a rest"
@@ -382,6 +388,11 @@
       "take": 0.0001,
       "most": 12,
       "traces": 64,
+      "spoken": {
+        "kept": 4,
+        "agree": 0.75,
+        "about": "A spoken take comes with its key, the frames of the voice's ear at its own rate (`voice/KEYS.md`). A trace keeps the last `kept` spoken takes that joined it, and a spoken take is like the trace whose nearest kept take lies at a warped likeness of `agree` or more. A spoken take like no trace that keeps takes is compared as a take with no key is."
+      },
       "about": "Every heard utterance leaves a trace or deepens the trace like it by one, and every other trace fades by `fade`. Two utterances are alike at a cosine of `agree` between their keys: the code as the brain takes it with each frame's mean over its bands taken out as well, at unit length. The trace heard is taken up as a word with the chance `take` times its depth squared. At most `most` words and `traces` traces."
     },
     "curiosity": {
@@ -390,10 +401,15 @@
       "relief": 0.2,
       "about": "The curiosity of a moment: for each thing the map holds, the map's surprise at its cells (cut at 3, over 3), summed, times `gain`, at most `cap`. Boredom falls by `relief` times that, as far as there is boredom, and the moment's curiosity pay is 4 times the fall. The mind tells the room the pay, and the room takes a quarter of it from boredom."
     },
+    "posture": {
+      "lie_heat": 0.3,
+      "about": "Where the brain draws its answers (aroused in a life), the lie slot is drawn at `lie_heat` times the temperature the other slots are drawn at. A greedy answer is the same. Drawn with the full chance at every moment a posture breaks a sleep after a few moments: two schooled brains of the animal day, tired at 0.7 or more for two thirds of it, lay in bouts of 2 to 5 moments on average, acting with no learning (`battery.py` animal, free). The same brains with the lie slot at 0.3 times the temperature lay in bouts of 87 and 177 moments, and lay also while rested, which their schooling never showed. The school's lives draw the lie slot at `lie_heat`, so the mother's rows show the getting up from a lying it began while rested. Two brains schooled so lay in bouts of 70 and 35 moments on average acting with no learning, and of 13 and 5 living and learning: the learning of each moment breaks a lying all the same (`mind.sleep`, `calm`). A gene of the mind (`lie_heat`)."
+    },
     "sleep": {
+      "calm": 1.0,
       "rest_every": 0,
       "consolidation": 0.0,
-      "about": "What a life lets the brain's recall memory teach its cortex. The library's recall consolidation gives the cortex a supervised lesson of a paid act that the brain gives with its recall memory's read and does not give without it, at the paid moment itself where the act paid before on a moment alike, and in a rest. A mind sets the brain's recall consolidation to `consolidation` when it takes the brain, and while Mochi sleeps one moment in `rest_every` is a rest. At a consolidation of 0 no such lesson is given and a life holds no rest, whatever `rest_every` says. Both are 0: the rule reads a positive pay as the mark of an act worth keeping, and a life's pay is the fall of a need, which is positive at every moment of a sleep, a meal or a play. The acts taught are then whatever was sampled at those moments. In lives of a schooled brain with the consolidation at 2 the mouth's answer went over to letting go and the body starved; with the actor's own steps at zero the synapses moved at paid moments all the same, about 300,000 of 392,640 at each lesson, and with the consolidation at 0 none moved. Both stay genes of the mind (`rest_every`, `consolidation`)."
+      "about": "While the body lies the mind sets the brain's arousal threshold to `calm`, and gives the brain its own threshold back when the body is up and before the brain is saved; at 0 the brain keeps its own. A brain at a threshold above the arousal it reaches lives each moment calm in its routine: it answers greedily and learns nothing, so a lying its answers keep is kept, and an arousal of 1 (a full surprise) still rouses it. A schooled brain is composed with the threshold 0, so it is roused at every moment, and the learning of each moment broke a lying within a few moments, also with every learning rate of the brain at zero; with no learning at all the same brains lay in bouts of 39 to 67 moments. In the battery's animal day, living and learning, two schooled brains lay in bouts of 4 to 14 moments on average at their own threshold, and of 63 to 121 (longest 269) at a `calm` of 1.0, never lying while rested; they were tired at 0.7 or more in 44 to 66 of a hundred moments, against 80. A gene of the mind (`sleep_calm`). What a life lets the brain's recall memory teach its cortex. The library's recall consolidation gives the cortex a supervised lesson of a paid act that the brain gives with its recall memory's read and does not give without it, at the paid moment itself where the act paid before on a moment alike, and in a rest. A mind sets the brain's recall consolidation to `consolidation` when it takes the brain, and while Mochi sleeps one moment in `rest_every` is a rest, for a `rest_every` of 2 or more (0 and 1 give none). At a consolidation of 0 no such lesson is given and a life holds no rest, whatever `rest_every` says. Both are 0: the rule reads a positive pay as the mark of an act worth keeping, and a life's pay is the fall of a need, which is positive at every moment of a sleep, a meal or a play. The acts taught are then whatever was sampled at those moments. In lives of a schooled brain with the consolidation at 2 the mouth's answer went over to letting go and the body starved; with the actor's own steps at zero the synapses moved at paid moments all the same, about 300,000 of 392,640 at each lesson, and with the consolidation at 0 none moved. Both stay genes of the mind (`rest_every`, `consolidation`)."
     },
     "heart": {
       "mood": {
@@ -505,8 +521,45 @@
       "name_before": 12,
       "want": 80,
       "arrive": 0.3,
+      "search": true,
       "familiar": 3.0,
-      "about": "A memory of what was paid with a heard word, kept by the traces of the repertoire. A word opens a window. A treat within `pay_window` moments of the word binds the trick of the window to the word, as a tape of `bins` stretches of `bin` moments. A treat marks acts: a hop, a take and a let go that took place (the room's events `hopped`, `took`, `dropped` mark the moment of the answer before them), an utterance of its own that began, and the answer to lie down. Where the window holds marked acts the trick is those acts on a resting body (drive stay, turn none), from the first marked moment to the last, and its last `bins` stretches where it is longer. Where it holds none the trick is the drive and the turn over the last `bins` stretches before the treat, the other slots at rest. By stretch and slot the tape takes the answer given (a hop, a spoken answer, a take or a let go count for their stretch where given at one moment of it; the other slots give their most frequent answer). The window begins at the word. Where the word showed no tape as it was heard and no marked act followed it, the window begins `before` moments ahead of the word, since a word said for an act reaches the mind after the act. The first paid window is taken as it was; a later one moves the tape toward it by `rate`, and a stretch of the tape past the end of the later trick moves toward nothing by `rate`. The binding's hold moves toward 1 by `gain` of the gap at every paid window. A window in which the tape was shown and followed and no treat came takes the hold to `fade` times itself, and never under `floor_per_paid` times the word's paid windows, at most `floor_most`: a word paid twelve times is kept for good. A fright within `pay_window` moments of a word binds a stop to the word in the same way: its tape is a body at rest in every stretch (drive stay, turn none, no hop, mouth hold, quiet, up), the first one taken as it is and a later one moving the tape toward it by `rate`, with the hold and the count of paid windows moved as a treat moves them. A shouted word is a word and a fright in one, so it holds a stop from its first shout on, and a stop that was followed with no fright and no treat fades as every tape does. A word that names a kind takes no stop. A tape counts as followed where half or more of its acts (its answers that are no rest; every answer of a tape of rest alone) were given in their stretches. The sense `recall` shows the tape of the word on the ear, stretch by stretch from the word on, times the hold; a slot counts as shown at `show` or more. A word names a kind: at a hearing where the hand, in view, showed a thing at the moment of the hearing or within `name_before` moments before it, the word's tally of that kind moves toward 1 by `name_rate` and its other tallies toward 0. The hand shows the thing the eyes rest on where it is within `show_range` metres of that thing, and the thing nearest it within `show_range` where the eyes rest on the hand itself; the hand and the light name nothing. The moments before count since a spoken word reaches the mind after it was begun, and the eyes move on. A word that holds no shown acts and has a tally of `name_show` or more wants that kind for `want` moments, or until a thing of the kind lies within `arrive` metres or is in the mouth. A word that holds neither acts nor a name wants the hand. A word that names a kind takes no acts, and a word with shown acts takes no name."
+      "about": "A memory of what was paid with a heard word, kept by the traces of the repertoire. A word opens a window. A treat within `pay_window` moments of the word binds the trick of the window to the word, as a tape of `bins` stretches of `bin` moments. A treat marks acts: a hop, a take and a let go that took place (the room's events `hopped`, `took`, `dropped` mark the moment of the answer before them), an utterance of its own that began, and the answer to lie down. Where the window holds marked acts the trick is those acts on a resting body (drive stay, turn none), from the first marked moment to the last, and its last `bins` stretches where it is longer. Where it holds none the trick is the drive and the turn over the last `bins` stretches before the treat, the other slots at rest. By stretch and slot the tape takes the answer given (a hop, a spoken answer, a take or a let go count for their stretch where given at one moment of it; the other slots give their most frequent answer). The window begins at the word. Where the word showed no tape as it was heard and no marked act followed it, the window begins `before` moments ahead of the word, since a word said for an act reaches the mind after the act. The first paid window is taken as it was; a later one moves the tape toward it by `rate`, and a stretch of the tape past the end of the later trick moves toward nothing by `rate`. The binding's hold moves toward 1 by `gain` of the gap at every paid window. A window in which the tape was shown and followed and no treat came takes the hold to `fade` times itself, and never under `floor_per_paid` times the word's paid windows, at most `floor_most`: a word paid twelve times is kept for good. A fright within `pay_window` moments of a word binds a stop to the word in the same way: its tape is a body at rest in every stretch (drive stay, turn none, no hop, mouth hold, quiet, up), the first one taken as it is and a later one moving the tape toward it by `rate`, with the hold and the count of paid windows moved as a treat moves them. A shouted word is a word and a fright in one, so it holds a stop from its first shout on, and a stop that was followed with no fright and no treat fades as every tape does. A word that names a kind takes no stop. A tape counts as followed where half or more of its acts (its answers that are no rest; every answer of a tape of rest alone) were given in their stretches. The sense `recall` shows the tape of the word on the ear, stretch by stretch from the word on, times the hold; a slot counts as shown at `show` or more. A word names a kind: at a hearing where the hand, in view, showed a thing at the moment of the hearing or within `name_before` moments before it, the word's tally of that kind moves toward 1 by `name_rate` and its other tallies toward 0. The hand shows the thing the eyes rest on where it is within `show_range` metres of that thing, and the thing nearest it within `show_range` where the eyes rest on the hand itself; the hand and the light name nothing. The moments before count since a spoken word reaches the mind after it was begun, and the eyes move on. A word that holds no shown acts and has a tally of `name_show` or more wants that kind for `want` moments, or until a thing of the kind lies within `arrive` metres or is in the mouth. A word that holds neither acts nor a name wants the hand. While a kind is wanted and a thing of it is known, the eyes rest on the nearest known thing of that kind, ahead of the brain's focus (`search`): the head turns to it and the senses `eyes` and `gaze` show it. The gene `search` off leaves the eyes to the focus. A word that names a kind takes no acts, and a word with shown acts takes no name."
+    },
+    "quirk": {
+      "range": 1.0,
+      "again": 150,
+      "own_gain": 0.35,
+      "delight": 0.15,
+      "about": "A memory of what Mochi does at a kind of toy, kept as the word memory keeps what was paid with a word and shown through the same sense. A treat with no word on the ear, while the eyes rest on a toy within `range` metres or rested on one within the last mind.recall.name_before moments (a treat is a thing, and it draws the eyes), binds the trick of the last `mind.recall.before` moments to the kind of that toy, with the gain, the rate and the tape of mind.recall. A moment of its own delight, one whose curiosity pay is `delight` or more, binds with the smaller gain `own_gain`, once in `again` moments: one delight leaves the hold under what shows, a second with the same trick makes the quirk. A fright with no word on the ear binds a stop. A delight and a fright count for the same toy as a treat does. When the eyes come to rest on a toy within `range` whose kind holds a tape that shows, with no word on the ear and `again` moments or more after the last quirk began, the tape shows for its 6 stretches. A treat or a delight within `mind.recall.pay_window` moments of its showing is paid for what was done since it showed. A quirk followed with nothing after it loses of its hold as a followed word does. The kinds are the kinds of toys of mind.traits.taste and the hand: a quirk at the hand is how this Mochi greets its player. The gene `quirks` off leaves the memory out."
+    },
+    "liking": {
+      "treat": 0.08,
+      "delight": 0.02,
+      "fright": 0.15,
+      "least": 0.25,
+      "most": 3.0,
+      "back": 2e-05,
+      "about": "What Mochi comes to like. The taste for a kind of toy (mind.traits.taste) is born and moves through a life. A treat for a toy (the toy the eyes rest on within mind.quirk.range metres, or rested on within the last mind.recall.name_before moments) moves the taste for its kind toward `most` by `treat` of the gap, a moment of its own delight there (mind.quirk.delight) by `delight`, and a fright there moves it toward `least` by `fright`. At every moment each taste moves back toward the one it was born with by `back` of the gap, so a liking that is not kept up passes within some hours of play. The taste is what a thing of the kind gives in curiosity, and what a bored Mochi goes for (mind.fancy). The gene `liking` off leaves the tastes as they were born."
+    },
+    "fancy": {
+      "bored": 0.6,
+      "every": 300,
+      "least": 1.0,
+      "about": "A bored Mochi goes for the toy it likes best. With boredom at `bored` or more, awake, nothing in its mouth, no word on the ear and nothing wanted, `every` moments or more after the last time: among the kinds of toys it knows a thing of, none of which lies within mind.recall.arrive metres, the kind of the highest taste, where that taste is `least` or more, is wanted as a named kind is (mind.recall), for mind.recall.want moments or until a thing of it is reached. Of two kinds of one taste the earlier in the table of kinds is taken. Going to it and taking it is the brain's, as with a word. The gene `fancy` off leaves this out."
+    },
+    "orient": {
+      "events": [
+        "rang",
+        "pressed",
+        "switched",
+        "sound",
+        "ran"
+      ],
+      "hold": 8,
+      "own": 0.35,
+      "fade": 0.97,
+      "least": 0.34,
+      "about": "The orienting reflex, a born rule (gene `orient`): something sudden takes the head and the eyes. A room event of `events` from a thing the eyes have seen turns the head to where they saw it last; an utterance on the ear turns it to the nearest hand the map holds; a knock of the player's hand on the floor (`knock`) turns it to the place of the knock. A sound from a thing within `own` metres of the body is its own doing and turns nothing. Each source wears off with repetition: its habit grows by 1 at each turn and keeps `fade` of itself a moment, and a source orients where 1 / (1 + habit) is `least` or more. For `hold` moments the head turns to the source, the eyes rest on the thing nearest it within the gene `near` metres where there is one, and the mind view names what took it (`orient`). The focus of the brain turning to a thing on its map (the library's own orienting to what is new) is named too, with the same wearing off by kind, and turns nothing more. What the body does about it is the brain's."
     }
   },
   "player": {
@@ -516,9 +569,10 @@
       "treat": "{} : the reward button",
       "stroke": "{}",
       "light": "{at [x, z]} or {at: null}",
-      "add": "{kind, pos, look?, scale?} gives {id}",
-      "move": "{id, pos}",
+      "add": "{kind, pos, look?, scale?, string?, length?} gives {id}; string true ties a string to a ball, length metres long (0.35 when absent), its end on the floor beside the ball",
+      "move": "{id, pos}: a bell moved back and forth fast rings (a stroke of 0.8 m/s or more over 3 cm or more that turns back); a ball on a string carried by move leaves its string to the floor",
       "lift": "{pos [x, y, z]} : the hand carries Mochi, its middle at pos; null sets it down where it is",
+      "swing": "{id, pos [x, y, z]} : the hand holds the end of a ball's string at pos and the ball hangs and swings from it; pos null lets go and the end drops to the floor. A ball in Mochi's mouth is not swung, and Mochi taking the ball takes it from the hand",
       "toss": "{id, vel [x, y, z]} : a thing no heavier than the body's carry_mass leaves the hand at vel, in metres a second",
       "poke": "{id} : a touch of the hand's finger: a lever gives its food, a bell rings, a lamp and a radio switch, a wind-up mouse runs",
       "remove": "{id}",

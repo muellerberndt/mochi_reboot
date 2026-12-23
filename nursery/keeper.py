@@ -39,7 +39,7 @@ import numpy as np
 from contract import BODY, FLOOR, KIND, KINDS, SLOTS, WORDS, adapted
 from recall import BIN, BINS, STARTS
 
-TOYS = ["ball", "block", "box", "bell", "mouse", "lamp", "ramp", "other", "lever"]
+TOYS = ["ball", "block", "box", "bell", "mouse", "lamp", "ramp", "other", "lever", "radio"]
 
 
 class Words:
@@ -76,11 +76,16 @@ ACTS = ((0, 0), (0, 2), (1, 0), (1, 2), (2, 1), (3, 0), (3, 2), (4, 1), (5, 1)) 
 
 
 def tape_of(rng: np.random.Generator) -> np.ndarray:
-    """A made-up tape, as a taught word would hold it: over one to six stretches either one to
-    three acts on a resting body (three tapes of five) or any answers."""
+    """A made-up tape, as a taught word would hold it. One tape of five is a stop, as a shout
+    leaves it: a body at rest in all six stretches. The others hold, over one to six
+    stretches, either one to three acts on a resting body (three of five) or any answers."""
     stretches = int(rng.integers(1, BINS + 1))
     answers = np.tile(RESTING, (stretches, 1))
-    if rng.random() < 0.6:
+    kind = rng.random()
+    if kind < 0.2:
+        answers = np.tile(RESTING, (BINS, 1))
+        stretches = BINS
+    elif kind < 0.68:
         for _ in range(int(rng.integers(1, 4))):
             slot, answer = ACTS[int(rng.integers(len(ACTS)))]
             first = int(rng.integers(stretches))
@@ -142,7 +147,7 @@ class Keeper:
         mind, rng = self.mind, self.rng
         for word in range(len(KINDS), len(KINDS) + tricks):
             mind.repertoire.hear(adapted(self.words.mean(word)).reshape(-1))
-            mind.recall.teach(mind.repertoire.last, tape_of(rng), float(rng.uniform(0.6, 1.0)),
+            mind.recall.teach(mind.repertoire.last, tape_of(rng), float(rng.uniform(0.52, 1.0)),
                               int(rng.integers(1, 16)))
             self.taught.append(word)
         here = [KIND[t.kind] for t in self.room.things.values() if t.kind in TOYS]

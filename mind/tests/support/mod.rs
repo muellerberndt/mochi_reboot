@@ -6,6 +6,7 @@
 
 use mochi_mind::brain::{Answer, BrainPort, Focus, MapThing, Observation, Report, Source};
 use mochi_mind::chance::Chance;
+use mochi_mind::quirk::{QuirkDid, Quirks};
 use mochi_mind::recall::{Did, Recall, Row};
 use mochi_mind::spec::{fnv1a, spec, READINGS, SLOTS, SPEC_JSON};
 use serde_json::Value;
@@ -432,6 +433,27 @@ pub fn kept_of(memory: &Recall) -> Vec<f64> {
     all
 }
 
+// -- the memory of quirks, as the record holds it
+
+/// What the memory of quirks did, as the record numbers it.
+pub fn quirk_did_number(event: Option<QuirkDid>) -> i64 {
+    match event {
+        None => 0,
+        Some(QuirkDid::Bound) => 1,
+        Some(QuirkDid::Own) => 2,
+        Some(QuirkDid::Stopped) => 3,
+        Some(QuirkDid::Faded) => 4,
+    }
+}
+
+/// Everything the memory of quirks keeps, side by side: the tapes, the holds, the paid windows.
+pub fn quirks_of(memory: &Quirks) -> Vec<f64> {
+    let mut all: Vec<f64> = memory.tape.concat();
+    all.extend(&memory.hold);
+    all.extend(memory.paid.iter().map(|paid| *paid as f64));
+    all
+}
+
 // -- chance fed from a record
 
 /// Numbers the reference drew, given back in their order. A draw past the last one stops the
@@ -483,6 +505,8 @@ pub struct RecordedBrain {
     pub things: Vec<MapThing>,
     pub surprise: Vec<f64>,
     pub focus_sensing: Option<Focus>,
+    /// Whether the focus of the moment is one the map turned to at this moment.
+    pub turned: bool,
     pub focus_after: Option<Focus>,
     pub gains: Option<Vec<f64>>,
     pub arousal: Option<f64>,
@@ -571,6 +595,10 @@ impl BrainPort for RecordedBrain {
         } else {
             self.focus_sensing.clone()
         }
+    }
+
+    fn focus_turned(&self) -> bool {
+        self.lived.is_none() && self.turned
     }
 
     fn gains(&self, places: &[[f64; 2]]) -> Answer<Vec<f64>> {
@@ -757,6 +785,9 @@ pub struct EchoBrain {
     pub surprise: Option<f64>,
     /// The consolidation of its recall memory; none for a brain with no recall memory.
     pub consolidation: Option<f64>,
+    /// Its arousal threshold, none for a brain with no arousal; the thresholds the mind set.
+    pub threshold: Option<f64>,
+    pub thresholds: Vec<f64>,
 }
 
 impl EchoBrain {
@@ -771,6 +802,8 @@ impl EchoBrain {
             lit: Vec::new(),
             surprise: None,
             consolidation: None,
+            threshold: None,
+            thresholds: Vec::new(),
         }
     }
 
@@ -864,6 +897,16 @@ impl BrainPort for EchoBrain {
     }
 
     fn set_arousal(&mut self, _level: f64) {}
+
+    fn threshold(&self) -> Option<f64> {
+        self.threshold
+    }
+
+    fn set_threshold(&mut self, threshold: f64) -> Answer<()> {
+        self.threshold = Some(threshold);
+        self.thresholds.push(threshold);
+        Ok(())
+    }
 
     fn retune(&mut self, _temperature: f64) -> Answer<()> {
         Ok(())

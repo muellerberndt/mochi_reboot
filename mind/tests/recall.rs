@@ -542,6 +542,9 @@ fn the_memory_follows_the_reference_through_its_scripts() {
             take: number(&script["rules"]["take"]),
             most: whole(&script["rules"]["most"]) as usize,
             traces: whole(&script["rules"]["traces"]) as usize,
+            // these scripts hear codes alone: the spoken takes' rules are the contract's
+            kept: spec().repertoire.kept,
+            spoken_agree: spec().repertoire.spoken_agree,
         };
         let mut repertoire = Repertoire::new(spec().ear_width(), rules, Fed::default());
         let mut memory = Recall::new(0);

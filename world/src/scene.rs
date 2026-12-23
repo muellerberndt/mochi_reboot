@@ -94,6 +94,12 @@ impl World {
             flag(&mut o, t.held);
             o.push_str(",\"state\":");
             num(&mut o, t.state);
+            if let Some(tether) = &t.tether {
+                o.push_str(",\"tether\":");
+                list(&mut o, &tether.pos);
+                o.push_str(",\"string\":");
+                num(&mut o, tether.length);
+            }
             let _ = write!(o, ",\"shape\":\"{}\"}}", t.form.name());
         }
         o.push_str("],\"hand\":");
@@ -156,6 +162,11 @@ impl World {
             f.f32(t.state);
             f.f32(t.timer);
             f.u32(t.held as u32);
+            if let Some(tether) = &t.tether {
+                f.f32s(&tether.pos);
+                f.f32(tether.length);
+                f.u32(tether.held as u32);
+            }
         }
         match &self.hand {
             Some(h) => {
@@ -213,6 +224,15 @@ struct SavedThing {
     vel: [f32; 3],
     #[serde(default)]
     spin: [f32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    string: Option<SavedString>,
+}
+
+/// The string of a ball: its end and its length. A save holds no hand on it.
+#[derive(Serialize, Deserialize)]
+struct SavedString {
+    end: [f32; 3],
+    length: f32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -295,6 +315,7 @@ impl World {
                     quat,
                     vel,
                     spin,
+                    string: t.tether.as_ref().map(|s| SavedString { end: s.pos, length: s.length }),
                 }
             })
             .collect();
@@ -405,14 +426,23 @@ impl World {
                 course: t.course,
                 held,
                 shown: if held { t.shown } else { 0.0 },
+                tether: None,
+                shake: Default::default(),
                 pos: t.pos,
                 quat: t.quat,
                 body: None,
                 col: None,
             });
+            let idx = w.things.len() - 1;
             if !held {
-                let idx = w.things.len() - 1;
                 w.make_body(idx, t.pos, t.quat, t.vel, t.spin);
+            }
+            if let Some(string) = t.string {
+                if kind != Kind::Ball || !finite(&string.end) || !string.length.is_finite() {
+                    return Err(format!("the string of thing {} cannot be built", t.id));
+                }
+                let [lo, hi] = crate::world::STRING_RANGE;
+                w.make_tether(idx, string.end, string.length.clamp(lo, hi));
             }
         }
         w.next_id = s.next_id.max(top_id);

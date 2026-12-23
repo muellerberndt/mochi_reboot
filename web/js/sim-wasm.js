@@ -21,7 +21,7 @@
 export const FILES = {
   world: 'wasm/mochi_world.wasm',
   mind: 'wasm/mochi_mind.wasm',
-  newborn: 'wasm/newborn.brain',       // fetched only when the mind module carries no newborn of its own (its `fresh` gives 0)
+  newborn: 'wasm/newborn.brain.gz',    // fetched only when the mind module carries no newborn of its own (its `fresh` gives 0), then born from the seed; gzip, unpacked in the mind's worker
 };
 
 export const EXPORTS = {
@@ -53,9 +53,15 @@ export const EXPORTS = {
     bufferLen: 'mind_buffer_len',      // (ptr) -> len
     release: 'mind_release',           // (ptr)
     fresh: 'mind_new',                 // (seed: u32) -> handle    a newborn of the module's own; 0 when it carries none
+    born: 'mind_born',                 // (ptr, len, seed: u32) -> handle   a Mochi of the seed around the newborn brain of these bytes; 0 for a save or no brain
     load: 'mind_load',                 // (ptr, len) -> handle     from the bytes `save` gave; 0 when they cannot be read
     drop: 'mind_drop',                 // (handle)
     hear: 'mind_hear',                 // (handle, code: f32*, count)   an utterance's code of 208 values, for the ear
+    hearKey: 'mind_hear_key',          // (handle, code: f32*, count, key: f32*, keyCount)   the same with the key of the spoken take
+    scold: 'mind_scold',               // (handle)          a sharp sound: a fright with no hand in it, at the next moment
+    genes: 'mind_genes',               // (handle, ptr, len) -> 1 or 0   genes by name, as JSON text; 0 with no gene changed
+    move: 'mind_move',                 // (handle)          another room: the map is emptied, the next moment is the first on its clock
+    knock: 'mind_knock',               // (handle, x: f32, z: f32)   the player's hand knocks on the floor at x, z of the room
     moment: 'mind_moment',             // (handle, senses: f32*, count, seen: f32*, things, lit: u8*, bytes, events: f32*, events)
                                        //                   one moment on what the room's four buffers held
     answer: 'mind_answer',             // (handle, out: f32*, cap) -> count   8 values: the six slot answers, the head's bearing, the curiosity pay
@@ -85,7 +91,7 @@ const FIRST_ROOM = { difficulty: 0.3 };
 //                    {type: 'saved', id, room}        the room description, a text
 //                    {type: 'stats', ...}             once a second: steps, moments offered, moments the mind missed
 //   page -> mind     {type: 'init', url, names, seed, brain, newborn}  with the other MessagePort
-//                    {type: 'heard', code, loud}      a Float32Array of 208 values; loud for a sharp sound (then code may be null)
+//                    {type: 'heard', code, key, loud} a Float32Array of 208 values, the take's key or null; loud for a sharp sound (then code may be null)
 //                    {type: 'save', id} {type: 'stop'}
 //   mind -> page     {type: 'ready'} or {type: 'failed', reason}
 //                    {type: 'mind', bytes}            the mind view JSON as UTF-8, after every moment
@@ -221,11 +227,16 @@ export function create(emit) {
     // an utterance is the mind's to hear; the room is told that a voice was heard
     if (message.heard && Array.isArray(message.heard.code) && message.heard.code.length === EAR_CODE) {
       const code = Float32Array.from(message.heard.code);
-      mind.postMessage({ type: 'heard', code, loud: !!message.heard.loud }, [code.buffer]);
+      const key = Array.isArray(message.heard.key) && message.heard.key.length ? Float32Array.from(message.heard.key) : null;
+      mind.postMessage({ type: 'heard', code, key, loud: !!message.heard.loud }, key ? [code.buffer, key.buffer] : [code.buffer]);
       return ask(world, { type: 'player', line: playerLine({ heard: {} }) });
     }
     if (message.heard && message.heard.loud) {       // a sharp sound that is no utterance
       mind.postMessage({ type: 'heard', code: null, loud: true });
+      return Promise.resolve(null);
+    }
+    if (message.knock && Array.isArray(message.knock.pos) && message.knock.pos.length === 2) {   // the hand knocks on the floor: the mind's to hear
+      mind.postMessage({ type: 'knock', pos: message.knock.pos.map(Number) });
       return Promise.resolve(null);
     }
     return ask(world, { type: 'player', line: playerLine(message) });

@@ -25,7 +25,7 @@ The page needs a server because browsers load modules and workers over http only
 | `mochi_world.wasm` | the room: physics, senses, needs and pay | yes |
 | `mochi_mind.wasm` | the mind | yes |
 | `mochi_voice.wasm` | the ear and the voice | optional |
-| `newborn.brain` | the brain a new Mochi starts with, read when the mind module asks for one | optional |
+| `newborn.brain.gz` | the brain a new Mochi starts with (a state file of the brain core, `brain/export.py`, in gzip), read when the mind module asks for one and unpacked in the mind's worker | optional |
 
 When a needed file is missing, the page names it and stops there.
 
@@ -35,14 +35,17 @@ Without `mochi_voice.wasm` the microphone reaches nobody, and its icon shows a s
 
 ## The controls
 
-The page shows the room, one big button and two small icons, and no text beside them. A new Mochi is in the room at the first visit.
+The page shows the room, one big button and three small icons, and no text beside them. A new Mochi is in the room at the first visit.
 
 - **Treat**, the big button or the space bar: gives Mochi a treat.
-- **The pointer** is your hand in the room at all times. Move slowly over Mochi to stroke. Tap a thing to use it: a lever gives food, a bell rings, a lamp and a radio switch, a wind-up mouse runs. Press and move to carry: a toy follows the hand, and a toy let go while the hand moves fast is thrown. Press on Mochi and move, and the hand picks Mochi up and carries it; let go, and it is set down. Hold the hand at a thing to show it: while Mochi looks at the thing or at your hand, a soft light lies under the thing, and a word said in these moments is a name for it.
+- **The pointer** is your hand in the room at all times. Move slowly over Mochi to stroke. Tap a thing to use it: a lever gives food, a bell rings, a lamp and a radio switch, a wind-up mouse runs. Press and move to carry: a toy follows the hand, a toy let go while the hand moves fast is thrown, and a bell shaken in the hand rings. The string from the toy box is a pom-pom on a string: press on the pom-pom or the handle and move, and the hand holds the string up and the pom-pom swings below it; let go, and the string drops to the floor. Press on Mochi and move, and the hand picks Mochi up and carries it; let go, and it is set down. Hold the hand at a thing to show it: while Mochi looks at the thing or at your hand, a soft light lies under the thing, and a word said in these moments is a name for it.
 - **The toy box**, the first icon: pick a colour and a size, then drag a toy into the room, or tap a toy and tap the floor. To take a toy out of the room, carry it back onto the toy box. Escape puts the toy box away.
 - **The microphone**, the second icon: one press turns it on, the next turns it off. The sound stays in your browser. A stroke through the icon means that the browser gave no microphone or that the page has no ear module. A word said at twice your usual level or more is a shout: it gives Mochi a fright, which stops what it was doing and costs trust as a rushing hand does. The page takes your usual level from the last words it heard and knows it from the third word on.
+- **The brain**, the third icon or the key B: what Mochi's brain does, moment by moment, as a scan of a brain seen from the side, with the gold of dopamine where a moment brought more than it expected. On a desktop the scan is open from the first moment and stands where it hides the least of the room and of the controls, along a side of the page; on a phone or a tablet it starts closed. A press goes from off to a small brain beside Mochi, to the scan and back to off, and the page keeps the last choice.
 
-Sound starts with the first press of the pointer or of a key.
+Sound starts with the first press of the pointer or of a key. The gadgets make their own sounds: a radio that is on plays a little music-box tune, a phrase every 2 s and the whole song in 16 s; a wind-up mouse winds up and its clockwork ticks and whirrs while it runs; the lamp and the radio click when they switch; food from the lever plinks as it lands, and Mochi munches as it eats. The radio's tune leaves the microphone listening, and the browser's echo cancelling takes it out of what the microphone picks up.
+
+Mochi works the things of the room itself as well. Its mouth eats food and carries a toy of up to 0.35 kg. A hop at a thing within reach in front of it is a paw: a ball, a block, a bell or a light box is kicked along the way Mochi faces, a bell rings, a wind-up mouse runs off that way, a radio and a lamp switch on or off, and a lever gives food. Lying down on the bed is its sleep. A kick goes where Mochi faces, so a treat each time the ball reaches the bowl can teach it to kick the ball there. The rules of the room, with their numbers, are in `world/README.md`.
 
 What Mochi's mind holds shows in the room and nowhere else. Its mood and its trust are in its body: the step, the ears, the lids, how it holds itself before your hand. A fright, a stroke, a treat, a word it knows and a trick that was bound each have a move of their own. While a word it hears names a thing, a small cloud above its head shows that thing.
 
@@ -121,7 +124,7 @@ With `?bridge=1` in the address the page starts `js/sim-bridge.worker.js` in the
 | `js/input.js` | the hand: tapping, carrying and throwing toys, carrying Mochi, placing toys, and the light dot of `?dev=1` |
 | `js/overlays.js` | the mind panel and the marks in the room, for `?dev=1` |
 | `js/ui.js` | treat button, toy box, and the message when the room cannot open |
-| `js/audio.js`, `js/ear-worklet.js` | the page's small sounds and the microphone |
+| `js/audio.js`, `js/ear-worklet.js` | the page's small sounds, the gadgets' sounds and the microphone |
 | `js/storage.js` | the stored pet, saved days and the keepsake file |
 | `js/hooks.js` | where a module plugs in |
 | `vendor/three/` | three.js 0.188.0, unchanged, with its licence and a note on its source |

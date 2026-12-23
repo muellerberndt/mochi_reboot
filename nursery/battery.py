@@ -52,6 +52,14 @@ mother). A scene places the body and the things, sets the needs, and counts an e
   moods       held at a mood of 0.9 and at a mood of 0.15 in the same room: hops, calls and
               metres walked.
   day         a stretch of ordinary life: meals, sleep, play, pay.
+  paws        a room with a ball, a bell, a mouse, a radio and a lamp (and a bowl, a bed and a
+              keeper who fills the bowl): how often a hop paws a thing, of each kind, and what
+              the paws did (switched, rang, ran, kicked); the metres the ball rolled.
+  aim         a ball and the bowl: a treat each time a ball it pawed passes within 0.25 m of
+              the bowl's middle while it rolls (the player's trick of the page: "kick the ball
+              to the bowl"). A ball that came to rest after a kick is put back within 1 m of
+              the bowl. By thousand moments: kicks, and kicks that reached the bowl. The
+              control gets no treat.
   ways        how this brain lives when nobody visits: the same four rooms for every brain (a
               bowl kept full, a bed, six toys), each lived twice with other chance and with
               no learning. Each life gives its way as a list of numbers: the share of moments
@@ -72,7 +80,7 @@ import time
 import numpy as np
 from cadence import Brain
 
-from contract import ANSWER, FLOOR, KIND, KINDS, SLOT, SLOTS, SPEC, adapted, keyed, look_rows
+from contract import ANSWER, FLOOR, KIND, KINDS, SLOT, SLOTS, SPEC, adapted, born, keyed, look_rows
 from flat import Flat
 from keeper import RESTING, Keeper, Trainer, Words
 from mind import Mind
@@ -705,9 +713,421 @@ def day(path, moments=3000):
             "as_the_mother": [round(float(v), 3) for v in tally["agree"] / n]}
 
 
+def animal(path, seed: int, moments: int = 9000):
+    """A day of an animal alone in its room: a bowl a keeper fills, a bed, three toys, and a new
+    toy now and then; no hand, no asks, no words. Each moment counts as one of: asleep (lying),
+    eating (at the bowl with food in it while hungry at 0.3 or more), playing (a toy touched or
+    held, or a toy rung, pressed or taken), walking (more than 5 mm a moment) or still. Then how
+    the needs led it: the share of tired moments (0.7 or more) it lay, on the bed or anywhere,
+    and how soon it lay down once tired; the share of rested moments (under 0.3) it lay; its
+    lying bouts; the moments from hungry (0.5) to the next meal; the moments from a new toy's
+    arrival to its first touch; and how often each slot gave what the mother would."""
+    brain, mind = fresh(path, seed)
+    room = scene(seed)
+    room.furnish(3)
+    mind.move(room)
+    never = 10 ** 9
+    keeper = Keeper(room, mind, seed, toy_every=1200, hand_every=never,
+                    ask_every=(never, never + 1), tricks=0, names=0)
+    mother = Mother(seed)
+    shares = dict.fromkeys(("asleep", "eating", "playing", "walking", "still"), 0)
+    tired = {"moments": 0, "lying": 0, "on_bed": 0, "to_lie": [], "since": None}
+    rested = {"moments": 0, "lying": 0}
+    hungry = {"to_meal": [], "since": None}
+    toys = {"arrived": {}, "to_touch": []}
+    bouts, bout = [], 0
+    agree, n = np.zeros(6), 0
+    last = room.at.copy()
+    metres = [0.0]
+    known = set(room.things)
+
+    def each(sensed):
+        nonlocal bout, n, last
+        keeper.moment(sensed)
+        agree[:] += np.asarray(mind.view["answers"]) == mother.shown(mind, sensed)
+        hunger, tiredness = float(sensed.raw_needs[0]), float(sensed.raw_needs[1])
+        lying = bool(sensed.body[5] > 0.5)
+        beds = room.of_kind("bed")
+        on_bed = lying and any(np.linalg.norm(b.at - room.at) < b.radius for b in beds)
+        bowls = room.of_kind("bowl")
+        food = room.of_kind("food")
+        at_bowl = any(np.linalg.norm(b.at - room.at) < 0.35 for b in bowls) and bool(food)
+        toy_kinds = [t for t in room.things.values() if t.kind not in ("bowl", "bed", "food")]
+        touched = [t.id for t in toy_kinds if t.touching or t.held]
+        played = touched or any(e["e"] in ("rang", "pressed", "took") for e in sensed.events)
+        step = float(np.linalg.norm(room.at - last))
+        last = room.at.copy()
+        metres[0] += step
+        if lying:
+            shares["asleep"] += 1
+        elif at_bowl and hunger >= 0.3:
+            shares["eating"] += 1
+        elif played:
+            shares["playing"] += 1
+        elif step > 0.005:
+            shares["walking"] += 1
+        else:
+            shares["still"] += 1
+        if tiredness >= 0.7:
+            tired["moments"] += 1
+            tired["lying"] += int(lying)
+            tired["on_bed"] += int(on_bed)
+            if tired["since"] is None:
+                tired["since"] = n
+        if tired["since"] is not None and lying:
+            tired["to_lie"].append(n - tired["since"])
+            tired["since"] = None
+        if tiredness < 0.3:
+            rested["moments"] += 1
+            rested["lying"] += int(lying)
+        if lying:
+            bout += 1
+        elif bout:
+            bouts.append(bout)
+            bout = 0
+        if hunger >= 0.5 and hungry["since"] is None:
+            hungry["since"] = n
+        if hungry["since"] is not None and any(e["e"] == "ate" for e in sensed.events):
+            hungry["to_meal"].append(n - hungry["since"])
+            hungry["since"] = None
+        for thing in room.things:
+            if thing not in known:
+                known.add(thing)
+                if room.things[thing].kind not in ("food", "bowl", "bed"):
+                    toys["arrived"][thing] = n
+        for thing in touched:
+            if thing in toys["arrived"]:
+                toys["to_touch"].append(n - toys["arrived"].pop(thing))
+        n += 1
+
+    _, events = live(mind, room, moments, each=each)
+    if bout:
+        bouts.append(bout)
+    n = max(1, n)
+    counts: dict = {}
+    for event in events:
+        counts[event["e"]] = counts.get(event["e"], 0) + 1
+    share = lambda a, b: round(a / b, 3) if b else None
+    return {"moments": n, "events": counts,
+            "shares": {k: round(v / n, 3) for k, v in shares.items()},
+            "tired": {"moments": tired["moments"], "lying": share(tired["lying"], tired["moments"]),
+                      "on_bed": share(tired["on_bed"], tired["moments"]),
+                      "to_lie": tired["to_lie"], "never_lay": tired["since"] is not None},
+            "rested": {"moments": rested["moments"],
+                       "lying": share(rested["lying"], rested["moments"])},
+            "bouts": {"count": len(bouts), "mean": round(float(np.mean(bouts)), 1) if bouts else 0,
+                      "longest": max(bouts, default=0), "over_50": sum(b > 50 for b in bouts)},
+            "hungry": {"to_meal": hungry["to_meal"], "unfed_at_end": hungry["since"] is not None},
+            "new_toys": {"to_touch": toys["to_touch"], "untouched": len(toys["arrived"])},
+            "metres": round(metres[0], 1),
+            "as_the_mother": [round(float(v), 3) for v in agree / n]}
+
+
+QUIRK_ACTS = {"hop": (SLOT["hop"], 1), "speak": (SLOT["voice"], 1), "lie": (SLOT["lie"], 1)}
+
+
+def _act_tape(act: str) -> np.ndarray:
+    tape = np.zeros((BINS, sum(SLOTS)))
+    rest = RESTING.copy()
+    slot, answer = QUIRK_ACTS[act]
+    rest[slot] = answer
+    tape[0, STARTS + rest] = 1.0
+    return tape
+
+
+def quirk(path, how: str, trials: int, act: str = "speak", moments: int = 1500):
+    """A ball lies in the room and the body begins near it. `taught`: the ball holds the quirk
+    of an act (a call; with `act` a hop or lying down) as an earlier life would have left it.
+    `treated`: nothing is held, and a treat follows each time it does the act with the eyes
+    on the ball within reach of the quirk, 2 moments after it, at most one in 15 moments,
+    for the first 900 moments. `none`: nothing is held and no treat comes. Counted: how often
+    the eyes came to rest on the ball within that reach 150 moments or more after the last
+    count, and how often the act followed within the 6 moments after; how often it did the
+    act in all; and what the memory holds at the end."""
+    out = {"rested": 0, "followed": 0, "acts": 0, "treats": 0, "showed": 0, "holds": []}
+    slot, answer = QUIRK_ACTS[act]
+    reach, again = float(SPEC["mind"]["quirk"]["range"]), int(SPEC["mind"]["quirk"]["again"])
+    for k in range(trials):
+        brain, mind = fresh(path, 40 + k)
+        room = scene(1100 + k)
+        room.furnish(0)
+        ball = room.add("ball", hue=1.0)
+        room.at = room.things[ball].at + np.array([0.5, 0.0])
+        room.at = np.clip(room.at, 0.3, np.asarray(FLOOR) - 0.3)
+        mind.move(room)
+        mind.trust = 0.8
+        keeper = quiet_keeper(room, mind, 1100 + k)
+        if how == "taught" and mind.quirk is not None:
+            mind.quirk.teach(KIND["ball"], _act_tape(act), 0.9, 12)
+        state = {"since": again, "open": -1, "due": -1, "last": -100, "t": 0, "lay": False}
+
+        def each(sensed):
+            keeper.moment(sensed)
+            t = state["t"]
+            state["t"] += 1
+            state["since"] += 1
+            kind, far = mind._rested()
+            at_ball = kind == KIND["ball"] and far <= reach
+            if at_ball and state["since"] >= again and state["open"] < 0:
+                out["rested"] += 1
+                state["since"], state["open"], state["hop"] = 0, t, False
+            hop = int(mind.view["answers"][slot]) == answer and (
+                act != "speak" or mind.said is not None) and (act != "lie" or not state["lay"])
+            state["lay"] = int(mind.view["answers"][SLOT["lie"]]) == 1
+            out["acts"] += hop
+            if state["open"] >= 0:
+                state["hop"] = state["hop"] or hop
+                if t - state["open"] >= 6:
+                    out["followed"] += state["hop"]
+                    state["open"] = -1
+            if mind.quirk is not None and mind.quirk.on() and len(mind.quirk.window["answers"]) == 1:
+                out["showed"] += 1
+            if how == "treated" and t < 900:
+                if hop and at_ball and t - state["last"] >= 15 and state["due"] < 0:
+                    state["due"], state["last"] = t + 2, t
+                if state["due"] == t:
+                    room.message("treat")
+                    out["treats"] += 1
+                    state["due"] = -1
+
+        live(mind, room, moments, each=each)
+        out["holds"].append(None if mind.quirk is None else round(float(mind.quirk.hold[KIND["ball"]]), 3))
+    return out
+
+
+def fads(path, trials: int, moments: int = 4000):
+    """Lives alone in a room with a bell, a wind-up mouse, a ball, a lamp and a block, and
+    nobody treats: which quirks its own delight makes. For each life the kinds that hold a
+    quirk at the end with the first stretch of their tape, how often its delight bound and
+    how often a quirk showed."""
+    names = ["drive", "turn", "hop", "mouth", "voice", "lie"]
+    lives = []
+    for k in range(trials):
+        brain, mind = fresh(path, 60 + k)
+        room = scene(1200 + k)
+        room.need[2] = 0.6
+        room.furnish(0)
+        for kind in ("bell", "mouse", "ball", "lamp", "block"):
+            room.add(kind, hue=1.0 if kind in ("ball", "block") else None)
+        mind.move(room)
+        keeper = quiet_keeper(room, mind, 1200 + k)
+        seen = {"own": 0, "showed": 0, "faded": 0}
+
+        def each(sensed):
+            keeper.moment(sensed)
+            event = mind.view["quirk"]["event"]
+            if event in seen:
+                seen[event] += 1
+            if mind.view["quirk"]["kind"] is not None and len(mind.quirk.window["answers"]) == 1:
+                seen["showed"] += 1
+
+        live(mind, room, moments, each=each)
+        held = {}
+        for kind in range(len(KINDS)):
+            if mind.quirk.hold[kind] > 0.0:
+                first = mind.quirk.tape[kind, 0]
+                acts = {names[s]: int(first[start:start + width].argmax())
+                        for s, (start, width) in enumerate(zip(STARTS, SLOTS))
+                        if int(first[start:start + width].argmax()) != RESTING[s]}
+                held[KINDS[kind]] = {"hold": round(float(mind.quirk.hold[kind]), 2),
+                                     "quirk": bool(mind.quirk.bound(kind)), "first": acts}
+        lives.append({"held": held, **seen})
+    return lives
+
+
+def lever(path, trials: int, moments: int = 6000):
+    """A room with a bed, a lever and nothing to eat: a bump of the body presses the lever
+    and a piece of food drops beside it, at most one in 10 s. Nobody shows it. Counted by
+    thousand moments: presses, meals, and the hunger at the end of each thousand; and what
+    the memory of quirks holds for the lever at the end."""
+    lives = []
+    for k in range(trials):
+        brain, mind = fresh(path, 80 + k)
+        room = scene(1300 + k, hunger=0.5)
+        room.add("bed")
+        room.add("lever")
+        room.at = room.free(0.12)
+        mind.move(room)
+        by = {"pressed": [0] * (moments // 1000), "ate": [0] * (moments // 1000), "hunger": []}
+        state = {"t": 0}
+
+        def each(sensed):
+            t = state["t"]
+            state["t"] += 1
+            for event in sensed.events:
+                if event["e"] in ("pressed", "ate") and t // 1000 < len(by["ate"]):
+                    by[event["e"]][t // 1000] += 1
+            if t % 1000 == 999:
+                by["hunger"].append(round(float(sensed.raw_needs[0]), 2))
+
+        live(mind, room, moments, each=each)
+        held = None if mind.quirk is None else {
+            "hold": round(float(mind.quirk.hold[KIND["lever"]]), 2),
+            "quirk": bool(mind.quirk.bound(KIND["lever"])), "paid": int(mind.quirk.paid[KIND["lever"]])}
+        lives.append({**by, "lever": held})
+    return lives
+
+
+def _pawed_now(room: Flat, sensed) -> int | None:
+    """The thing a hop of this moment pawed, None for a hop that pawed nothing or no hop."""
+    if not any(e["e"] == "hopped" for e in sensed.events):
+        return None
+    return room.pawed
+
+
+def paws(path, trials: int, moments: int = 3000):
+    """Lives of `moments` moments in a room with a ball, a bell, a mouse, a radio and a lamp:
+    the hops, the paws by kind, the events of the paws and the metres the ball rolled."""
+    lives = []
+    for k in range(trials):
+        brain, mind = fresh(path, 90 + k)
+        room = scene(1400 + k, hunger=0.2, tiredness=0.2)
+        bowl = room.add("bowl")
+        room.add("food", room.things[bowl].at)
+        room.add("bed")
+        for kind in ("ball", "bell", "mouse", "radio", "lamp"):
+            room.add(kind, hue=0.3 if kind == "ball" else None)
+        room.at = room.free(0.12)
+        mind.move(room)
+        keeper = quiet_keeper(room, mind, 1400 + k)
+        ball = room.of_kind("ball")[0]
+        count = {"hops": 0, "pawed": {}, "events": {}, "ball_metres": 0.0}
+        last = {"ball": ball.at.copy()}
+
+        def each(sensed):
+            keeper.moment(sensed)
+            count["hops"] += sum(e["e"] == "hopped" for e in sensed.events)
+            pawed = _pawed_now(room, sensed)
+            if pawed is not None and pawed in room.things:
+                kind = room.things[pawed].kind
+                count["pawed"][kind] = count["pawed"].get(kind, 0) + 1
+            for e in sensed.events:
+                if e["e"] in ("switched", "pressed", "rang", "ran", "took"):
+                    count["events"][e["e"]] = count["events"].get(e["e"], 0) + 1
+            if not ball.held:
+                count["ball_metres"] += float(np.linalg.norm(ball.at - last["ball"]))
+            last["ball"] = ball.at.copy()
+
+        live(mind, room, moments, each=each)
+        count["ball_metres"] = round(count["ball_metres"], 1)
+        lives.append(count)
+    return lives
+
+
+def aim(path, treats: bool, trials: int = 3, moments: int = 6000, near: float = 0.25):
+    """A ball and the bowl, and a treat each time a ball it pawed passes within `near` of
+    the bowl's middle while it rolls on from the paw. Counted by thousand moments."""
+    lives = []
+    for k in range(trials):
+        brain, mind = fresh(path, 95 + k)
+        room = scene(1500 + k, hunger=0.2, tiredness=0.2)
+        bowl = room.things[room.add("bowl")]
+        room.add("bed")
+        rng = np.random.default_rng((1500 + k, 5))
+
+        def near_bowl() -> np.ndarray:
+            for _ in range(200):
+                spot = bowl.at + rng.uniform(0.4, 1.0) * np.array(
+                    [np.cos(a := rng.uniform(-np.pi, np.pi)), np.sin(a)])
+                if 0.3 < spot[0] < FLOOR[0] - 0.3 and 0.3 < spot[1] < FLOOR[1] - 0.3:
+                    return spot
+            return room.free(0.07)
+
+        ball = room.things[room.add("ball", near_bowl(), hue=0.3)]
+        room.at = room.free(0.12)
+        mind.move(room)
+        keeper = quiet_keeper(room, mind, 1500 + k)
+        windows = moments // 1000
+        by = {"kicks": [0] * windows, "reached": [0] * windows, "treats": [0] * windows}
+        state = {"t": 0, "rolling": False, "reached": False, "rest": 0}
+
+        def each(sensed):
+            t = state["t"]
+            state["t"] += 1
+            w = min(t // 1000, windows - 1)
+            keeper.moment(sensed)
+            if _pawed_now(room, sensed) == ball.id:
+                by["kicks"][w] += 1
+                state.update(rolling=True, reached=False, rest=0)
+            if not state["rolling"]:
+                return
+            if (not state["reached"] and not ball.held
+                    and np.linalg.norm(ball.at - bowl.at) < near):
+                state["reached"] = True
+                by["reached"][w] += 1
+                if treats:
+                    room.message("treat")
+                    by["treats"][w] += 1
+            moving = float(np.linalg.norm(ball.speed)) > 0.02 and not ball.held
+            state["rest"] = 0 if moving else state["rest"] + 1
+            if state["rest"] >= 20:     # at rest: the player puts it back near the bowl
+                state["rolling"] = False
+                if not ball.held:
+                    room.message("move", id=ball.id, pos=near_bowl())
+
+        live(mind, room, moments, each=each)
+        lives.append(by)
+    return lives
+
+
 WAY_TOYS = ("ball", "block", "box", "bell", "mouse", "lamp")
 WAY_DEEDS = ("ate", "hopped", "took", "dropped", "rang", "pressed")
 WAY_PARTS = (4, 3)      # the floor in twelve parts
+
+
+def fancy(path, trials: int, moments: int = 3000):
+    """Lives of `moments` moments with a bed, a bowl a quiet keeper fills, and a ball, a
+    block, a box, a bell, a mouse and a lamp, each Mochi with the traits of its seed. For
+    each life: the kind it was born liking best of the six, the kind it likes best at the end,
+    how often its liking made it want a toy and how often a thing of that kind was reached
+    within the want, the share of moments it touched or held each kind, what it took, and
+    how many of the toys lie within 0.6 m of the bed at the start and at the end."""
+    lives = []
+    for k in range(trials):
+        seed = 60 + k
+        brain = Brain.load(path)
+        if RETUNE:
+            brain.retune(**RETUNE)
+        room = scene(1400 + k)
+        room.furnish(0)
+        for kind in WAY_TOYS:
+            room.add(kind, hue=room.rng.uniform(0.0, 2.0 * np.pi) if kind in ("ball", "block") else None)
+        mind = Mind(brain, room, seed=seed, traits=born(seed), **GENES)
+        keeper = quiet_keeper(room, mind, 1400 + k)
+        bed = room.of_kind("bed")[0]
+        toys = {t.id: t.kind for kind in WAY_TOYS for t in room.of_kind(kind)}
+        by_bed = lambda: int(sum(float(np.linalg.norm(room.things[i].at - bed.at)) < 0.6
+                                 for i in toys if i in room.things))
+        liked = lambda: max(WAY_TOYS, key=lambda kind: float(mind.taste[KIND[kind]]))
+        first, start = liked(), by_bed()
+        at, took, wants, state = np.zeros(len(WAY_TOYS)), {kind: 0 for kind in WAY_TOYS}, [], {"open": None}
+
+        def each(sensed):
+            keeper.moment(sensed)
+            for i, kind in enumerate(WAY_TOYS):
+                at[i] += any(t.touching or t.held for t in room.of_kind(kind))
+            fancied = mind.view.get("fancied")
+            if fancied is not None:
+                wants.append([KINDS[fancied], False])
+                state["open"] = len(wants) - 1
+            if state["open"] is not None:
+                wants[state["open"]][1] |= bool(mind.reached)
+                if mind.recall.wanted is None:
+                    state["open"] = None
+            for event in sensed.events:
+                if event["e"] == "took" and event["id"] in toys:
+                    took[toys[event["id"]]] += 1
+
+        live(mind, room, moments, each=each)
+        lives.append({"born_liking": first, "likes": liked(),
+                      "taste": {kind: round(float(mind.taste[KIND[kind]]), 2) for kind in WAY_TOYS},
+                      "wanted": {kind: [sum(1 for w in wants if w[0] == kind),
+                                        sum(1 for w in wants if w[0] == kind and w[1])]
+                                 for kind in WAY_TOYS if any(w[0] == kind for w in wants)},
+                      "at": {kind: round(float(v) / moments, 3) for kind, v in zip(WAY_TOYS, at)},
+                      "took": {kind: n for kind, n in took.items() if n},
+                      "by_bed": [start, by_bed()], "hunger": round(float(room.need[0]), 2)})
+    return lives
 
 
 def way_names() -> list:
@@ -801,6 +1221,14 @@ TESTS = {
     "tamed": lambda p, n: {"lived": tamed(p, False), "trust_held": tamed(p, True)},
     "moods": lambda p, n: {"mood_0.9": moods(p, 0.9), "mood_0.15": moods(p, 0.15)},
     "day": lambda p, n: day(p),
+    "animal": lambda p, n: {f"seed_{s}": animal(p, s) for s in (800, 801)},
+    "quirk": lambda p, n: {f"{act}_{how}": quirk(p, how, n, act) for act in ("speak", "lie")
+                           for how in ("taught", "treated", "none")},
+    "fads": lambda p, n: fads(p, n),
+    "lever": lambda p, n: lever(p, n),
+    "paws": lambda p, n: paws(p, n),
+    "aim": lambda p, n: {"treats": aim(p, True), "no_treats": aim(p, False)},
+    "fancy": lambda p, n: fancy(p, n),
     "ways": lambda p, n: ways(p),
 }
 

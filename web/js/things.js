@@ -140,6 +140,30 @@ const builders = {
     g.add(part(new THREE.SphereGeometry(0.5, 36, 24), matte(0xffffff, { map: ballTexture(c), roughness: 0.55 })));
   },
 
+  // a ball on a string is a pom-pom: a soft core under tufts of two shades. The string is drawn apart (buildString).
+  pom(g, c) {
+    g.add(part(new THREE.SphereGeometry(0.4, 20, 14), matte(hsl(c, -0.06), { roughness: 1 })));
+    const tuft = new THREE.SphereGeometry(0.14, 8, 6), light = matte(hsl(c, 0.08), { roughness: 1 }), dark = matte(hsl(c, -0.04), { roughness: 1 });
+    const n = 42, turn = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < n; i++) {                              // spread evenly over the sphere
+      const y = 1 - (2 * (i + 0.5)) / n, r = Math.sqrt(1 - y * y), a = i * turn;
+      g.add(part(tuft, i % 3 ? light : dark, 0.36 * r * Math.cos(a), 0.36 * y, 0.36 * r * Math.sin(a)));
+    }
+    return { body: bodyBox(0.5, -0.5, 0.5, -0.5, 0.5) };
+  },
+
+  // the toy box's string: the pom-pom with its string and the handle above it
+  string(g, c, look) {
+    const act = builders.pom(g, c, look);
+    const cord = part(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 6), matte(new THREE.Color(STRING_COLOUR)), 0, 0.9, 0);
+    g.add(cord);
+    const handle = buildHandle();
+    handle.scale.setScalar(5);
+    handle.position.set(0, 1.3, 0);
+    g.add(handle);
+    return act;
+  },
+
   block(g, c) {
     g.add(part(roundedBox(1, 1, 1, 0.09), matte(hsl(c))));
     const plate = matte(hsl(c, 0.17, 0.75));
@@ -419,6 +443,52 @@ export function buildThing(kind, look) {
   return unit;
 }
 
+const STRING_COLOUR = 0xf4ead8;
+const CORD = 0.0035;                       // the string's radius in metres, drawn thicker than a real one so it reads
+
+/** The end of a string, in metres: a wooden bead where the string is tied and a short stick to hold, along its own +y. */
+export function buildHandle() {
+  const g = new THREE.Group();
+  const wood = matte(new THREE.Color().setHSL(0.08, 0.45, 0.45, THREE.SRGBColorSpace), { roughness: 0.6 });
+  g.add(part(new THREE.SphereGeometry(0.014, 12, 8), wood));
+  g.add(part(new THREE.CylinderGeometry(0.006, 0.007, 0.09, 8), wood, 0, 0.052, 0));
+  g.add(part(new THREE.SphereGeometry(0.009, 10, 6), wood, 0, 0.098, 0));
+  return g;
+}
+
+/**
+ * A string between two points, as a chain of thin segments. `userData.lay(from, to, length)` lays it from the
+ * end `from` to the point `to` on the ball (THREE.Vector3s): taut when they lie `length` apart, sagging when they
+ * lie closer, and never below the floor.
+ */
+export function buildString(segments = 14) {
+  const g = new THREE.Group();
+  const cord = new THREE.CylinderGeometry(CORD, CORD, 1, 5, 1, true), material = matte(new THREE.Color(STRING_COLOUR), { side: THREE.DoubleSide });
+  const pieces = [];
+  for (let i = 0; i < segments; i++) { const piece = part(cord, material); piece.receiveShadow = false; g.add(piece); pieces.push(piece); }
+  const points = Array.from({ length: segments + 1 }, () => new THREE.Vector3());
+  const up = new THREE.Vector3(0, 1, 0), way = new THREE.Vector3();
+  g.userData.lay = (from, to, length) => {
+    const chord = from.distanceTo(to);
+    // a parabola of sag h over a chord d is d + 8 h^2 / (3 d) long
+    const sag = chord > 1e-4 && length > chord ? Math.sqrt((3 * chord * (length - chord)) / 8) : 0;
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      points[i].lerpVectors(from, to, t);
+      points[i].y = Math.max(CORD, points[i].y - sag * 4 * t * (1 - t));
+    }
+    for (let i = 0; i < segments; i++) {
+      const piece = pieces[i], a = points[i], b = points[i + 1];
+      way.subVectors(b, a);
+      const long = way.length();
+      piece.position.addVectors(a, b).multiplyScalar(0.5);
+      if (long > 1e-6) piece.quaternion.setFromUnitVectors(up, way.multiplyScalar(1 / long));
+      piece.scale.set(1, Math.max(long, 1e-4), 1);
+    }
+  };
+  return g;
+}
+
 /** The scale that draws a unit model at a size in metres (a flat thing keeps a sliver of height). */
 export function sizeScale(extent, out = new THREE.Vector3()) {
   return out.set(Math.max(extent[0], 0.004), Math.max(extent[1], 0.004), Math.max(extent[2], 0.004));
@@ -458,6 +528,7 @@ export function buildHand() {
   treat.position.set(0, -0.03, 0.1);
   treat.visible = false;
   g.add(treat);
+  g.userData.treat = treat;
   let curl = 0;
   g.userData.set = (down, holdsTreat, dt) => {
     curl += ((down ? 1 : holdsTreat ? 0.55 : 0) - curl) * (1 - Math.exp(-18 * dt));

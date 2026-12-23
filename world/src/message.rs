@@ -4,12 +4,13 @@
 //! `{"hand": {"pos": [1.0, 0.3, 1.2], "down": false}}`, `{"treat": {}}`,
 //! `{"add": {"kind": "ball", "pos": [1.0, 0.0, 2.0]}}`, `{"poke": {"id": 7}}`,
 //! `{"toss": {"id": 7, "vel": [1.0, 0.5, 0.0]}}`, `{"lift": {"pos": [2.0, 0.4, 1.6]}}` and
-//! `{"lift": null}` to set Mochi down. The form
+//! `{"lift": null}` to set Mochi down, `{"swing": {"id": 7, "pos": [1.0, 0.55, 2.0]}}` and
+//! `{"swing": {"id": 7, "pos": null}}` to let go of a string. The form
 //! `{"type": "add", "kind": "ball", "pos": [...]}` is read as well.
 
 use crate::kinds::{food_index, Kind};
 use crate::spec::LOOK;
-use crate::world::{AddThing, World};
+use crate::world::{AddThing, World, STRING_LENGTH};
 use serde_json::{json, Value};
 
 fn floats(v: &Value) -> Option<Vec<f32>> {
@@ -123,6 +124,23 @@ impl World {
                 self.lift_mochi(Some(pos));
                 ok
             }
+            "swing" => {
+                let Some(id) = id_of(p) else {
+                    return error("swing needs id");
+                };
+                let pos = match p.get("pos") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => match floats(v) {
+                        Some(f) if f.len() == 3 => Some([f[0], f[1], f[2]]),
+                        _ => return error("swing needs pos [x, y, z], or null to let go"),
+                    },
+                };
+                if self.swing(id, pos) {
+                    ok
+                } else {
+                    error("no ball on a string with this id is free to be swung")
+                }
+            }
             "toss" => {
                 let (Some(id), Some(vel)) = (id_of(p), p.get("vel").and_then(floats)) else {
                     return error("toss needs id and vel [x, y, z]");
@@ -234,6 +252,17 @@ impl World {
         }
         if let Some(on) = p.get("on").and_then(|x| x.as_bool()) {
             a.on = on;
+        }
+        match p.get("string") {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => {}
+            Some(Value::Bool(true)) => {
+                let length = match p.get("length") {
+                    None | Some(Value::Null) => STRING_LENGTH,
+                    Some(l) => l.as_f64().ok_or("length is metres")? as f32,
+                };
+                a.string = Some(length);
+            }
+            Some(_) => return Err("string is true or false".into()),
         }
         Ok(a)
     }

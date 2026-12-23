@@ -47,6 +47,13 @@ pub struct Spec {
     pub hop_height: f32,
     pub reach: f32,
     pub carry_mass: f32,
+    /// Speed a paw gives a thing of at most `paw_mass`, in m/s.
+    pub paw_speed: f32,
+    /// Mass up to which a paw gives the full `paw_speed`, in kg; a heavier thing gets
+    /// `paw_speed * paw_mass / mass`.
+    pub paw_mass: f32,
+    /// Half angle about the body's heading in which a paw reaches, in radians.
+    pub paw_cone: f32,
     pub eye_height: f32,
     pub field_of_view: f32,
     pub sight_range: f32,
@@ -148,6 +155,9 @@ fn parse() -> Spec {
         hop_height: num(&v, &["body", "hop_height"]),
         reach: num(&v, &["body", "reach"]),
         carry_mass: num(&v, &["body", "carry_mass"]),
+        paw_speed: num(&v, &["body", "paw_speed"]),
+        paw_mass: num(&v, &["body", "paw_mass"]),
+        paw_cone: num(&v, &["body", "paw_cone_deg"]) * deg,
         eye_height: num(&v, &["body", "eye_height"]),
         field_of_view: num(&v, &["body", "field_of_view_deg"]) * deg,
         sight_range: num(&v, &["body", "sight_range"]),

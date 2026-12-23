@@ -163,6 +163,9 @@ fn the_repertoire_follows_the_reference_hearing_by_hearing() {
             take: number(&script["rules"]["take"]),
             most: whole(&script["rules"]["most"]),
             traces: whole(&script["rules"]["traces"]),
+            // these scripts hear codes alone: the spoken takes' rules are the contract's
+            kept: spec().repertoire.kept,
+            spoken_agree: spec().repertoire.spoken_agree,
         };
         if name == "born" {
             let born = spec().repertoire;

@@ -172,15 +172,15 @@ saturation, lightness.
 | food | by food kind | | 0.02 | | Eaten with "take": hunger falls by `0.25 * taste` |
 | bowl | flat dish with a rim | 0.20, 0.03, 0.20 | 0.6 | 210, 0.5, 0.55 | Holds food |
 | bed | flat cuboid | 0.60, 0.03, 0.45 | 2.0 | 280, 0.35, 0.7 | Lying on it lowers tiredness at the full sleep rate |
-| ball | ball | 0.14 across | 0.08 | 0, 0.85, 0.5 | Rolls, bounces (0.6) |
-| block | cuboid | 0.10, 0.10, 0.10 | 0.15 | 55, 0.85, 0.55 | Carried, stacked |
+| ball | ball | 0.14 across | 0.08 | 0, 0.85, 0.5 | Rolls, bounces (0.6); a paw kicks it |
+| block | cuboid | 0.10, 0.10, 0.10 | 0.15 | 55, 0.85, 0.55 | Carried, stacked, kicked by a paw |
 | box | hollow box, open on one side and below | 0.44, 0.26, 0.40 | 3.0 | 35, 0.45, 0.6 | Entered through the open side, hopped onto |
 | ramp | wedge rising along its x | 0.60, 0.20, 0.40 | 4.0 | 160, 0.5, 0.5 | Climbed |
-| bell | cylinder | 0.10, 0.08, 0.10 | 0.2 | 45, 1, 0.7 | Rings when hit (`rang`, the value is the speed) |
-| mouse | cuboid | 0.06, 0.05, 0.10 | 0.12 | 0, 0.05, 0.55 | A wind-up toy: bumped, it runs a wobbly path at 0.6 m/s for 2.5 to 4 s (`ran`) |
-| lamp | cylinder | 0.12, 0.30, 0.12 | 1.5 | 50, 0.5, 0.3 | A bump switches it; lit, its lightness is 0.95 (`switched`) |
-| lever | cuboid | 0.16, 0.05, 0.12 | 2.0 | 310, 0.7, 0.5 | A push drops one piece of food beside it, then 5 s of cool-down (`pressed`) |
-| radio | cuboid | 0.20, 0.12, 0.08 | 0.8 | 185, 0.6, 0.4 | A poke or `switch` switches it; on, it gives a `sound` event every 2 s with a pattern id from 0 to 7 |
+| bell | cylinder | 0.10, 0.08, 0.10 | 0.2 | 45, 1, 0.7 | Rings when hit (`rang`, the value is the speed); a paw rings it and kicks it |
+| mouse | cuboid | 0.06, 0.05, 0.10 | 0.12 | 0, 0.05, 0.55 | A wind-up toy: bumped, it runs a wobbly path at 0.6 m/s for 2.5 to 4 s (`ran`); pawed, it runs off along Mochi's heading |
+| lamp | cylinder | 0.12, 0.30, 0.12 | 1.5 | 50, 0.5, 0.3 | A bump or a paw switches it; lit, its lightness is 0.95 (`switched`) |
+| lever | cuboid | 0.16, 0.05, 0.12 | 2.0 | 310, 0.7, 0.5 | A push or a paw drops one piece of food beside it, then 5 s of cool-down (`pressed`) |
+| radio | cuboid | 0.20, 0.12, 0.08 | 0.8 | 185, 0.6, 0.4 | A poke, `switch` or a paw switches it, and a bump of the body does not; on, it gives a `sound` event every 2 s with a pattern id from 0 to 7 |
 | hand | ball | 0.12 across | kinematic | 25, 0.5, 0.7 | The player's hand: shows, strokes, holds a treat; pressed down it pushes things |
 | light | disc on the floor | 0.08 across | no body | 60, 1, 0.9 | The light dot |
 | treat | ball | 0.05 across | 0.02 | 340, 0.9, 0.65 | Pays 2.0 when it is given by the button or taken with the mouth |
@@ -205,8 +205,9 @@ halved, hollowness (the open empty share of the bounding box), corners over 8.
 | `treat` | none: the reward button | `{"id": n}` |
 | `stroke` | none | `{"ok": true}` |
 | `light` | `at [x, z]` or `at: null` | `{"ok": true}` |
-| `add` | `kind` (name or index), `pos [x, y, z]` or `[x, z]`, optional `scale`, `look`, `color [hue, saturation, lightness]`, `variety`, `taste`, `mass`, `yaw`, `on` | `{"id": n}` |
+| `add` | `kind` (name or index), `pos [x, y, z]` or `[x, z]`, optional `scale`, `look`, `color [hue, saturation, lightness]`, `variety`, `taste`, `mass`, `yaw`, `on`, `string` (true ties a string to a ball), `length` (of the string, metres) | `{"id": n}` |
 | `move` | `id`, `pos` | `{"ok": true}` |
+| `swing` | `id`, `pos [x, y, z]`: the hand holds the end of a ball's string there; `null` lets go | `{"ok": true}` |
 | `lift` | `pos [x, y, z]`: the hand carries Mochi's middle there; `null` sets Mochi down | `{"ok": true}` |
 | `toss` | `id`, `vel [x, y, z]` in m/s: a thing leaves the hand | `{"ok": true}` |
 | `poke` | `id`: a touch of the hand's finger on a thing | `{"ok": true}` |
@@ -223,6 +224,24 @@ A message the room cannot read gives `{"error": "..."}`.
   along the heading toward 0.9 m/s ahead or 0.45 m/s back at 12 m/s^2 on the ground and half of
   that in the air. Turn pulls the turn rate toward 3.2 rad/s.
 - **Hop.** From the ground only. The upward speed is set so that the top of the flight is 0.28 m.
+- **Paw.** A hop at a thing within reach is a paw. As a hop leaves the floor, the nearest thing
+  in front that a paw works or moves takes it: over the floor its middle lies nearer to the
+  body's middle than the body's radius plus the radius of its footprint plus `reach` (0.12 m +
+  r + 0.22 m), its bearing lies within `paw_cone_deg` (45 degrees) of the body's heading, and its
+  height overlaps the body's, which leaves out the thing the body stands on. The nearest is the
+  one whose footprint lies nearest. A radio and a lamp switch (`switched`), a lever is pressed
+  (`pressed`, with its cool-down of 5 s), a bell rings (`rang`, the value is the paw's speed),
+  and a wind-up mouse that stands runs along the heading (`ran`); a running mouse turns to the
+  heading. A ball, a block, a bell, a mouse, a box, a ramp or an `other` thing no heavier than
+  the body (`mass`, 1 kg) leaves along the body's heading at `paw_speed` times the smaller of 1
+  and `paw_mass` over its mass: 1.8 m/s for the ball and anything of 0.1 kg or less, 1.2 m/s for
+  the block, 0.9 m/s for the bell, 0.18 m/s at 1 kg. A ball rolls from the start and goes about
+  3 m. The stock box (3 kg) and ramp (4 kg) stand. Food, a treat, the bowl and the bed take no
+  paw. The way of a kick comes from the body's heading alone, so a ball pawed while Mochi faces
+  the bowl rolls to the bowl. Each hop paws once: the paw comes as the hop leaves the floor, and
+  the body's touch of the pawed thing works nothing more until its feet are down again. Lying,
+  in the hand and in the air there is no hop, and so no paw. A bump of the body works a lamp, a
+  lever, a bell and a mouse, and no radio.
 - **Mouth.** "take" closes on the nearest thing whose nearest point lies within 0.22 m of the
   body's middle and within 50 degrees of the head's direction, at most once in 0.5 s. Food is
   eaten. A thing of at most 0.35 kg is carried at the mouth until "let go". A treat pays 2.0.
@@ -250,6 +269,31 @@ A message the room cannot read gives `{"error": "..."}`.
 - **Thrown.** `toss` gives a thing a velocity, 5 m/s at most. The hand throws what the mouth can
   carry: a thing heavier than 0.35 kg, a thing in the mouth and a treat in the hand stay where
   they are, and the answer is an error. A thrown thing that strikes the body is no hit.
+- **Shaken.** A bell the hand carries by `move` rings when it is shaken. The room reads the
+  velocity over the floor between two `move`s of the bell by its own steps. A stroke runs while
+  the carry keeps its direction; the carry turning back by more than a right angle ends it. A
+  stroke of 0.8 m/s or more (`SHAKE_SPEED`) and 3 cm or more (`SHAKE_REACH`) rings the bell as
+  the hand turns it back, as a bump of the hand does: once in 0.3 s at most, `rang` with the
+  stroke's fastest speed as its value. An unhurried carry moves a toy at 0.2 to 0.5 m/s; a shake
+  of 5 to 10 cm at 3 to 5 turns a second reaches 1 to 3 m/s, and the page throws a toy let go
+  at 1.2 m/s. Speeds under 0.1 m/s are rests and turn nothing, a twitch shorter than 3 cm rings
+  nothing, and a pause of 0.5 s between two `move`s begins a new carry.
+- **String.** `add` with `string` true ties a string to a ball, `length` metres from its end to
+  the ball's surface: 0.35 m when absent, held between 0.1 and 0.8 m. The end lies on the floor
+  beside the ball, 0.8 of the string toward the viewer. It is a kinematic body with no collider;
+  the senses see the ball alone, a thing of kind `ball`. `swing` with a place holds the end there
+  (inside the room, 0.01 m to 1.18 m high): it closes on the place as the hand does, 4 m/s at
+  most, and a rope joint from it to the ball's middle keeps the ball within the string and a
+  radius of it, so the ball hangs below the hand, lags behind it and swings past it. `swing`
+  with `null` lets go: the rope goes and the end falls to the floor, where it lies. A ball that
+  goes farther than its string from an end that lies drags the end along the floor behind it;
+  a string that lies never holds the ball back. A hand that gives no place for 2 s lets go.
+  Mochi taking the ball in its mouth takes it from the hand: the string drops, and a `swing`
+  of a ball in the mouth is refused until Mochi lets it go. A ball moved by `move` or thrown by
+  `toss` leaves the hand's string as well. `remove` takes the ball, its string's end and the
+  rope. The scene gives a ball on a string `tether`, the middle of the end, and `string`, the
+  length. A save holds the end and the length and no hand on the string: a string saved in the
+  hand falls from where it was held.
 - **Poked.** `poke` is a touch of the hand's finger: a lever drops its piece of food, a bell
   rings, a lamp and a radio switch, a wind-up mouse starts. Other things take no notice.
 - **Needs.** Hunger, tiredness, boredom and loneliness rise on the needs' clock (`set_day`). Pain
@@ -286,11 +330,11 @@ room of 15 things with the scripted player and answers that change at random eve
 | Physics steps, no senses | 129,000 | 2,150 times |
 | Moments (six steps, then the senses with `seen` and `lit`) | 5,200 | 520 times |
 
-The WebAssembly module is 2,487,733 bytes (920,708 bytes after `gzip -9`), built with the local
+The WebAssembly module is 2,517,106 bytes (931,433 bytes after `gzip -9`), built with the local
 home path mapped away (`RUSTFLAGS="--remap-path-prefix=$HOME=~"`), so the module holds no path of
 the machine it was built on. It has no imports.
 
 `cargo run --release --example smoke` and `node check/wasm_smoke.mjs` run the same 600 moments of
 a furnished room with the scripted player. The native build (aarch64) and the WebAssembly build
 (node 25) print the same hash of the scene text and the same hash of the exact state:
-`scene c99b6b621b6e493b`, `state 98623e93f4052b99`.
+`scene 2f4680a50bead2da`, `state 95c9f0ca07ca3bee`.

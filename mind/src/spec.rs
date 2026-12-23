@@ -2,8 +2,8 @@
 //!
 //! Every number the contract names comes from the file: the widths and the order of the
 //! senses, the kinds, the readings of a look, the action slots, the rules of the ear, the
-//! voice, the repertoire, curiosity, sleep, the heart and the memory of heard words, and the
-//! table of the born traits. The sizes
+//! voice, the repertoire, curiosity, sleep, the heart, the memory of heard words, the memory
+//! of quirks, the liking and the fancy, and the table of the born traits. The sizes
 //! that shape arrays of this crate are constants here, and `spec()` checks them against the
 //! file: a changed size in the file stops the mind at start.
 
@@ -86,6 +86,10 @@ pub struct RepertoireRules {
     pub take: f64,
     pub most: usize,
     pub traces: usize,
+    /// Spoken takes a trace keeps, and the warped likeness at which a spoken take is like a
+    /// kept one (`mind.repertoire.spoken`).
+    pub kept: usize,
+    pub spoken_agree: f64,
 }
 
 /// The rules of a fright (`mind.heart.fright`).
@@ -160,6 +164,62 @@ pub struct RecallRules {
     /// Metres within which a thing is reached.
     pub arrive: f64,
     pub familiar: f64,
+    /// While a kind is wanted, the eyes rest on the nearest known thing of it.
+    pub search: bool,
+}
+
+/// The rules of the memory of quirks (`mind.quirk`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QuirkRules {
+    /// Metres within which a toy the eyes rest on holds a quirk.
+    pub range: f64,
+    /// Moments between two showings of a quirk, and between two bindings of its own delight.
+    pub again: i64,
+    /// The gain of a binding by its own delight.
+    pub own_gain: f64,
+    /// The curiosity pay of a moment of its own delight, at least.
+    pub delight: f64,
+}
+
+/// The rules of what a Mochi comes to like (`mind.liking`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LikingRules {
+    /// The share of the gap a treat, a delight and a fright move a taste by.
+    pub treat: f64,
+    pub delight: f64,
+    pub fright: f64,
+    /// Where a fright moves a taste to, and where a treat and a delight move it to.
+    pub least: f64,
+    pub most: f64,
+    /// The share of the gap to the born taste a taste moves back by at every moment.
+    pub back: f64,
+}
+
+/// The rules of the fancy of a bored Mochi (`mind.fancy`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FancyRules {
+    /// The boredom at which it wants a toy, at least.
+    pub bored: f64,
+    /// Moments between two fancies, at least.
+    pub every: i64,
+    /// The taste a kind is wanted at, at least.
+    pub least: f64,
+}
+
+/// The rules of the orienting reflex (`mind.orient`): something sudden takes the head and the
+/// eyes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrientRules {
+    /// The room's events that orient, from a thing the eyes have seen.
+    pub events: Vec<String>,
+    /// Moments the head turns to the source.
+    pub hold: i64,
+    /// Metres within which a sound is the body's own doing.
+    pub own: f64,
+    /// The share of its habit a source keeps a moment.
+    pub fade: f64,
+    /// A source orients where 1 / (1 + habit) is this or more.
+    pub least: f64,
 }
 
 /// The bounds a born trait is drawn between.
@@ -243,6 +303,13 @@ pub struct Spec {
     pub curiosity_gain: f64,
     pub curiosity_cap: f64,
     pub curiosity_relief: f64,
+    /// The lie slot, and the factor on its temperature where the brain draws its answers
+    /// (`mind.posture.lie_heat`).
+    pub lie_slot: usize,
+    pub lie_heat: f64,
+    /// The arousal threshold a brain lives at while the body lies (`mind.sleep.calm`); 0 for
+    /// the brain's own.
+    pub sleep_calm: f64,
     /// Moments between two rests while asleep; 0 for no rest.
     pub rest_every: i64,
     /// The brain's recall consolidation in a life: what its recall memory teaches its cortex
@@ -252,6 +319,10 @@ pub struct Spec {
     pub mood: MoodRules,
     pub trust: TrustRules,
     pub recall: RecallRules,
+    pub quirk: QuirkRules,
+    pub liking: LikingRules,
+    pub fancy: FancyRules,
+    pub orient: OrientRules,
     pub traits: TraitRules,
 }
 
@@ -274,6 +345,12 @@ fn whole(v: &Value, path: &[&str]) -> usize {
         .as_u64()
         .unwrap_or_else(|| panic!("interface.json: whole number missing at {}", path.join(".")))
         as usize
+}
+
+fn yes(v: &Value, path: &[&str]) -> bool {
+    at(v, path)
+        .as_bool()
+        .unwrap_or_else(|| panic!("interface.json: true or false missing at {}", path.join(".")))
 }
 
 fn nums(v: &Value, path: &[&str]) -> Vec<f64> {
@@ -360,6 +437,7 @@ fn parse() -> Spec {
             .unwrap_or_else(|| panic!("interface.json: the slot {} has no answer {name}", slot_names[slot])) as i64
     };
     let (drive_slot, hop_slot, mouth_slot) = (slot_of("drive"), slot_of("hop"), slot_of("mouth"));
+    let lie_slot = slot_of("lie");
     let (stay, let_go) = (answer_of(drive_slot, "stay"), answer_of(mouth_slot, "let go"));
     let tilt = nums(&v, &["mind", "ear", "tilt"]);
     let ear_width = tuned.width("ear").expect("interface.json: a sense named ear");
@@ -450,10 +528,15 @@ fn parse() -> Spec {
             take: num(&v, &["mind", "repertoire", "take"]),
             most: whole(&v, &["mind", "repertoire", "most"]),
             traces: whole(&v, &["mind", "repertoire", "traces"]),
+            kept: whole(&v, &["mind", "repertoire", "spoken", "kept"]),
+            spoken_agree: num(&v, &["mind", "repertoire", "spoken", "agree"]),
         },
         curiosity_gain: num(&v, &["mind", "curiosity", "gain"]),
         curiosity_cap: num(&v, &["mind", "curiosity", "cap"]),
         curiosity_relief: num(&v, &["mind", "curiosity", "relief"]),
+        lie_slot,
+        lie_heat: num(&v, &["mind", "posture", "lie_heat"]),
+        sleep_calm: num(&v, &["mind", "sleep", "calm"]),
         rest_every: whole(&v, &["mind", "sleep", "rest_every"]) as i64,
         consolidation: num(&v, &["mind", "sleep", "consolidation"]),
         fright: FrightRules {
@@ -500,6 +583,33 @@ fn parse() -> Spec {
             want: recall_whole("want") as i64,
             arrive: recall("arrive"),
             familiar: recall("familiar"),
+            search: yes(&v, &["mind", "recall", "search"]),
+        },
+        quirk: QuirkRules {
+            range: num(&v, &["mind", "quirk", "range"]),
+            again: whole(&v, &["mind", "quirk", "again"]) as i64,
+            own_gain: num(&v, &["mind", "quirk", "own_gain"]),
+            delight: num(&v, &["mind", "quirk", "delight"]),
+        },
+        liking: LikingRules {
+            treat: num(&v, &["mind", "liking", "treat"]),
+            delight: num(&v, &["mind", "liking", "delight"]),
+            fright: num(&v, &["mind", "liking", "fright"]),
+            least: num(&v, &["mind", "liking", "least"]),
+            most: num(&v, &["mind", "liking", "most"]),
+            back: num(&v, &["mind", "liking", "back"]),
+        },
+        fancy: FancyRules {
+            bored: num(&v, &["mind", "fancy", "bored"]),
+            every: whole(&v, &["mind", "fancy", "every"]) as i64,
+            least: num(&v, &["mind", "fancy", "least"]),
+        },
+        orient: OrientRules {
+            events: names(&v, &["mind", "orient", "events"]),
+            hold: whole(&v, &["mind", "orient", "hold"]) as i64,
+            own: num(&v, &["mind", "orient", "own"]),
+            fade: num(&v, &["mind", "orient", "fade"]),
+            least: num(&v, &["mind", "orient", "least"]),
         },
         traits,
     }

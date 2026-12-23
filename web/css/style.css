@@ -29,7 +29,7 @@ a { color: var(--coral-deep); }
 
 .app { position: fixed; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }
 .room { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: default; }
-.room.tool-hand { cursor: none; }
+.room.can-grab { cursor: grab; }
 .room.grabbing { cursor: grabbing; }
 .floaters { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 
@@ -139,6 +139,7 @@ a { color: var(--coral-deep); }
 .float.heart { font-size: 20px; color: var(--rose); }
 .float.note { font-size: 18px; color: var(--sky); }
 .float.bump { font-size: 20px; color: var(--coral-deep); animation-duration: 0.8s; }
+.float.alert { font-size: 22px; color: var(--coral-deep); animation-duration: 0.9s; }
 @keyframes rise { 0% { transform: translate(var(--x), var(--y)) scale(0.6); opacity: 0; } 15% { opacity: 1; transform: translate(var(--x), calc(var(--y) - 8px)) scale(1); } 100% { transform: translate(calc(var(--x) + var(--drift, 0px)), calc(var(--y) - 58px)) scale(1); opacity: 0; } }
 
 /* ---- the message when the room cannot open ---- */
@@ -184,3 +185,24 @@ a { color: var(--coral-deep); }
 .cell figcaption b { display: block; color: var(--ink); font-size: 12px; }
 .cell figcaption span { display: block; }
 @media (max-width: 760px) { .gallery-grid { grid-template-columns: repeat(3, 1fr); } }
+
+/* ---- the brain view (brainview.js): the scan panel, the brain beside Mochi and the dopamine's glow ---- */
+.dot[data-form="overlay"], .dot[data-form="scan"] { background: #1c1a24; border-color: #1c1a24; color: #ffd36e; }
+.brain-scan {
+  position: absolute; left: var(--edge); top: var(--edge); z-index: 6; width: min(400px, 44vw); padding: 8px;
+  background: rgba(6, 7, 10, 0.94); border-color: rgba(255, 255, 255, 0.08); color: #fff; pointer-events: none;
+}
+.brain-scan canvas { display: block; width: 100%; height: auto; border-radius: 8px; }
+.brain-scan .beat { position: absolute; top: 18px; right: 20px; width: 8px; height: 8px; border-radius: 50%; background: #ff5a5a; opacity: 0.25; }
+.brain-scan .beat.on { animation: beat 0.5s ease-out; }
+@keyframes beat { from { opacity: 1; transform: scale(1.5); } to { opacity: 0.25; transform: scale(1); } }
+.brain-overlay {
+  position: absolute; left: 0; top: 0; z-index: 4; width: 150px; height: 120px; pointer-events: none;
+  border-radius: 14px; background: rgba(6, 7, 10, 0.72); box-shadow: 0 6px 22px rgba(0, 0, 0, 0.25); transition: opacity 0.2s;
+}
+.dopamine-halo {
+  position: absolute; left: -110px; top: -110px; width: 220px; height: 220px; z-index: 3; pointer-events: none; opacity: 0;
+  border-radius: 50%; background: radial-gradient(circle, rgba(255, 205, 80, 0.55) 0%, rgba(255, 190, 50, 0.22) 45%, rgba(255, 190, 50, 0) 70%);
+  mix-blend-mode: screen;
+}
+@media (prefers-reduced-motion: reduce) { .brain-scan .beat.on { animation: none; } }

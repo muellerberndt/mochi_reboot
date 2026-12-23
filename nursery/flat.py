@@ -21,6 +21,9 @@ DT = 1.0 / float(SPEC["clock"]["physics_hz"])
 R = float(BODY["radius"])
 TOP, TURN = float(BODY["top_speed"]), float(BODY["turn_rate"])
 REACH, CARRY = float(BODY["reach"]), float(BODY["carry_mass"])
+MASS = float(BODY["mass"])
+PAW_SPEED, PAW_MASS = float(BODY["paw_speed"]), float(BODY["paw_mass"])
+PAW_CONE = np.radians(float(BODY["paw_cone_deg"]))
 FOV = np.radians(float(BODY["field_of_view_deg"]))
 SIGHT = float(BODY["sight_range"])
 HEAD = np.radians(float(BODY["head_turn_deg"]))
@@ -49,6 +52,9 @@ STOCK = {
 }
 FLAT = {"food", "treat", "light", "bed"}          # things a body passes over
 SHADES = {"box", "ramp"}                         # things that hide what lies behind them
+WORKED = {"radio", "lamp", "lever", "bell", "mouse"}                  # a paw works these at any mass
+KICKED = {"ball", "block", "bell", "mouse", "box", "ramp", "other"}   # a paw sends these off where
+                                                                     # they are no heavier than the body
 
 
 @dataclass
@@ -98,6 +104,7 @@ class Flat:
         self.head = self.head_to = 0.0
         self.mouth = 0
         self.carried: int | None = None
+        self.pawed: int | None = None       # the thing this hop pawed, until the body is down again
         self.lying = self.asleep = False
         self.answers = np.array([1, 1, 0, 1, 0, 0])
         self.need = np.array([0.3, 0.2, 0.3, 0.3, 0.0])
@@ -250,6 +257,7 @@ class Flat:
         if hop == 1 and ground and not self.lying:
             self.rise = HOP
             self._events.append({"e": "hopped"})
+            self._paw()
         if self.rise != 0.0 or self.height > 0.0:
             self.height += self.rise * DT
             self.rise -= 9.81 * DT
@@ -304,9 +312,11 @@ class Flat:
                     if lively * push > along:
                         thing.speed = thing.speed + (lively * push - along) * normal
                     self.speed *= 1.0 - min(0.5, thing.mass)
-                if not thing.touching:
+                if not thing.touching and thing.id != self.pawed:
                     self._bumped(thing, to / max(d, 1e-9))
             thing.touching = touching
+        if self.height <= 0.0:
+            self.pawed = None
         clock = DT * self.day
         self.need[0] += float(RATES["hunger"]["rise_per_hour"]) / 3600.0 * clock
         self.need[2] += float(RATES["boredom"]["rise_per_hour"]) / 3600.0 * clock
@@ -332,6 +342,48 @@ class Flat:
         self.need = np.clip(self.need, 0.0, 1.0)
         self.since += DT
         self.t += DT
+
+    def _paw(self) -> None:
+        """A hop at a thing within reach is a paw, by the rule of the contract's `actions.note`
+        and with the body's numbers `reach`, `paw_cone_deg`, `paw_speed`, `paw_mass` and `mass`.
+        As the hop leaves the floor, the nearest thing in front that a paw works or moves takes
+        it: its middle lies nearer to the body's middle than the body's radius plus its own
+        radius plus `reach`, within `paw_cone_deg` of the heading, and of two such things the
+        one whose rim lies nearer takes it. A radio and a lamp switch, a lever is pressed, a
+        bell rings, a mouse runs along the heading, and a thing of `KICKED` no heavier than the
+        body leaves along the heading at `paw_speed` times the smaller of 1 and `paw_mass` over
+        its mass. The body's touch of the pawed thing works nothing more until it is down."""
+        best, nearest = None, np.inf
+        for thing in self.things.values():
+            movable = thing.kind in KICKED and thing.mass is not None and thing.mass <= MASS
+            if thing.held or not (thing.kind in WORKED or movable):
+                continue
+            to = thing.at - self.at
+            d = float(np.linalg.norm(to))
+            if d >= R + thing.radius + REACH:
+                continue
+            if d > 0.02 and abs(wrap(np.arctan2(to[1], to[0]) - self.heading)) > PAW_CONE:
+                continue
+            if d - thing.radius < nearest:
+                best, nearest = thing, d - thing.radius
+        if best is None:
+            return
+        movable = best.kind in KICKED and best.mass is not None and best.mass <= MASS
+        speed = PAW_SPEED * min(1.0, PAW_MASS / best.mass) if best.mass else 0.0
+        if best.kind == "radio":
+            best.on = not best.on
+            self._events.append({"e": "switched", "id": best.id, "v": float(best.on)})
+        elif best.kind in ("lamp", "lever"):
+            self._bumped(best, self.ahead())        # a paw works them as a bump of the body does
+        else:
+            if movable:
+                best.speed = speed * self.ahead()
+            if best.kind == "bell":
+                self._events.append({"e": "rang", "id": best.id, "v": speed})
+            elif best.kind == "mouse" and best.timer <= 0.0:
+                best.timer = 3.0
+                self._events.append({"e": "ran", "id": best.id, "v": best.timer})
+        self.pawed = best.id
 
     def _bumped(self, thing: Thing, away: np.ndarray) -> None:
         if thing.kind == "bell":

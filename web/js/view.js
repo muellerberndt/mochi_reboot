@@ -5,12 +5,18 @@
 import * as THREE from '../vendor/three/three.module.js';
 import { BODY, HAND, ROOM, NATURAL, flag, kindName, stateNumber, thingExtent } from './contract.js';
 import { buildMochi, animateMochi, kickMochi, disposeMochi } from './look.js';
-import { buildThing, buildHand, buildLightDot, buildFloorGlow, sizeScale, disposeThing } from './things.js';
+import { buildThing, buildHand, buildLightDot, buildFloorGlow, buildString, buildHandle, sizeScale, disposeThing } from './things.js';
 
 const MOCHI_DRAWN = 1.18;          // drawn a little larger than the body's ball, so the face reads from this far
+// the rim round what the pointer is over: two lines, each [pixels wide, colour, opacity], a soft dark one outside
+// a gold one so it reads on a light floor and on a dark toy alike; the smallest part outlined, as a share of the largest
+const OUTLINE = { lines: [[5, 0x3a2410, 0.4], [3, 0xffc94a, 1]], least: 0.25 };
+const UP = new THREE.Vector3(0, 1, 0);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, k) => a + (b - a) * k;
 // what of a look a mesh is built from: its colour and its roundness. A lamp's lightness says whether it is lit, which the mesh shows by glowing.
+// a ball on a string is drawn as a pom-pom
+const modelOf = thing => (thing.tether ? 'pom' : thing.kind);
 const meshKey = (kind, look) => (look ? `${kind}|${Math.round(look[0] * 40)}.${Math.round(look[1] * 40)}.${kind === 'lamp' ? '' : Math.round(look[2] * 24)}.${Math.round((look[4] || 0) * 2)}` : `${kind}|-`);
 
 export class View {
@@ -49,7 +55,15 @@ export class View {
     this.shown = { kind: null, at: 0, level: 0, glow: buildFloorGlow(0.34, 'rgba(255,246,222,') };
     room.scene.add(this.shown.glow);
     this.tmp = { a: new THREE.Vector3(), b: new THREE.Vector3(), qa: new THREE.Quaternion(), qb: new THREE.Quaternion() };
+    // the hand is the pointer: the glove is not drawn, a treat in the hand is
+    for (const part of this.hand.children) part.visible = part === this.hand.userData.treat;
+    // what the pointer is over and can take: a rim of light round it
+    this.hover = { want: null, root: null, shells: [], level: 0, materials: OUTLINE.lines.map(([px, colour, alpha], i) => outlineMaterial(px, colour, alpha, i)) };
+    this.pixels = new THREE.Vector2();
   }
+
+  /** The thing or Mochi under the pointer, ready to be taken: 'mochi', a thing's id, or null. */
+  setHover(target) { this.hover.want = target; }
 
   /** The look of the Mochi to draw. It appears with the first scene. */
   setLook(look) {
@@ -95,6 +109,12 @@ export class View {
     if (mind.shown != null) { this.shown.kind = kindName(mind.shown); this.shown.at = performance.now() / 1000; }
     if (!this.mochi) return;
     if (mind.fright) kickMochi(this.mochi, 'fright');
+    else if (mind.orient) {                   // something sudden took its head (spec `mind.orient`)
+      kickMochi(this.mochi, 'perk');
+      this.float(mind.orient === 'new' ? '?' : '!', 'alert', this.headPoint(), { shift: [14, -8] });
+    }
+    const quirk = mind.quirk;                 // a quirk bound by a treat or by its own delight
+    if (quirk && (quirk.event === 'bound' || quirk.event === 'own')) kickMochi(this.mochi, 'bound');
     const recall = mind.recall;
     if (!recall) return;
     if (recall.event === 'bound') kickMochi(this.mochi, 'bound');
@@ -139,6 +159,7 @@ export class View {
     this.drawHand(a, b, k, dt);
     this.drawLight(b);
     this.drawShown(dt);
+    this.drawHover(dt);
     this.lightLamps();
 
     while (this.pending.length && this.pending[0].t <= this.playT + 1e-6) this.fire(this.pending.shift().event);
@@ -161,11 +182,11 @@ export class View {
   }
 
   makeThing(thing, grown = 0) {
-    const unit = buildThing(thing.kind, thing.look);
+    const unit = buildThing(modelOf(thing), thing.look);
     const sized = new THREE.Group(); sized.add(unit);
     const root = new THREE.Group(); root.add(sized);
     root.userData.thingId = thing.id;
-    const record = { id: thing.id, kind: thing.kind, key: meshKey(thing.kind, thing.look), root, sized, unit, act: unit.userData.act, grown: this.calm ? 1 : grown, extent: [0.1, 0.1, 0.1], glow: null };
+    const record = { id: thing.id, kind: thing.kind, key: meshKey(modelOf(thing), thing.look), root, sized, unit, act: unit.userData.act, grown: this.calm ? 1 : grown, extent: [0.1, 0.1, 0.1], glow: null, tether: null };
     if (thing.kind === 'lamp') { record.glow = buildFloorGlow(0.75); this.room.scene.add(record.glow); }
     this.thingLayer.add(root);
     this.things.set(thing.id, record);
@@ -177,6 +198,7 @@ export class View {
     if (!record) return;
     this.thingLayer.remove(record.root);
     if (record.glow) { this.room.scene.remove(record.glow); record.glow.material.map.dispose(); record.glow.material.dispose(); record.glow.geometry.dispose(); }
+    this.dropTether(record);
     disposeThing(record.unit);
     this.things.delete(id);
   }
@@ -187,7 +209,7 @@ export class View {
       // the hand and the light dot are drawn from the scene's own fields when it gives them
       if ((thing.kind === 'hand' && haveHand) || (thing.kind === 'light' && haveLight)) { this.dropThing(id); continue; }
       let record = this.things.get(id), grown = 0;
-      if (record && record.key !== meshKey(thing.kind, thing.look)) { grown = record.grown; this.dropThing(id); record = null; }   // another colour: a new mesh in its place
+      if (record && record.key !== meshKey(modelOf(thing), thing.look)) { grown = record.grown; this.dropThing(id); record = null; }   // another colour: a new mesh in its place
       if (!record) record = this.makeThing(thing, grown);
       const before = a.things.get(id) || thing;
       this.blendPose(before.pos, thing.pos, k, record.root.position);
@@ -201,13 +223,53 @@ export class View {
       record.level = stateNumber(thing.state);
       if (record.act.state) record.act.state(record.level);
       if (record.act.tick) record.act.tick(dt, this.clock);
+      this.drawTether(record, before, thing, k);
     }
     for (const [id, record] of this.things) {            // a thing the scene dropped shrinks away
       if (b.things.has(id)) continue;
+      if (record.tether) record.tether.group.visible = false;
       record.grown -= dt * 9;
       record.root.scale.setScalar(Math.max(0.01, record.grown));
       if (record.grown <= 0.02 || this.calm) this.dropThing(id);
     }
+  }
+
+  /**
+   * The string of a ball on a string (the scene's `tether` and `string`): a thin cord from its end to the point
+   * of the ball toward that end, and a handle at the end that points away from the ball. String and handle
+   * carry the thing's id, so a press on them takes the ball's string.
+   */
+  drawTether(record, before, thing, k) {
+    if (!thing.tether) { this.dropTether(record); return; }
+    let tether = record.tether;
+    if (!tether) {
+      const group = new THREE.Group(), cord = buildString(), handle = buildHandle();
+      group.add(cord, handle);
+      group.userData.thingId = record.id;
+      this.thingLayer.add(group);
+      tether = record.tether = { group, cord, handle, end: new THREE.Vector3(), tie: new THREE.Vector3(), way: new THREE.Vector3() };
+    }
+    tether.group.visible = true;
+    this.blendPose(before.tether || thing.tether, thing.tether, k, tether.end);
+    const centre = record.root.position, radius = 0.5 * Math.min(record.extent[0], record.extent[1], record.extent[2]);
+    tether.way.subVectors(tether.end, centre);
+    const far = tether.way.length();
+    if (far > 1e-5) tether.way.multiplyScalar(1 / far); else tether.way.set(0, 1, 0);
+    tether.tie.copy(centre).addScaledVector(tether.way, radius);
+    tether.cord.userData.lay(tether.end, tether.tie, Math.max(0, Number(thing.string) || far - radius));
+    tether.handle.position.copy(tether.end);
+    // the handle carries on the line of the string; lying on the floor it lies flat
+    if (tether.end.y < 0.03) tether.way.y = 0;
+    if (tether.way.lengthSq() < 1e-8) tether.way.set(0, 0, 1);
+    tether.handle.quaternion.setFromUnitVectors(UP, tether.way.normalize());
+  }
+
+  dropTether(record) {
+    const tether = record.tether;
+    if (!tether) return;
+    this.thingLayer.remove(tether.group);
+    disposeThing(tether.group);
+    record.tether = null;
   }
 
   drawMochi(a, b, k, dt) {
@@ -297,6 +359,49 @@ export class View {
     }
     glow.visible = shown.level > 0.01;
     glow.material.opacity = shown.level * (this.calm ? 0.8 : 0.72 + 0.14 * Math.sin(this.clock * 5));
+  }
+
+  /** The rim round what the pointer is over. It is laid on again when the thing's mesh is made anew. */
+  drawHover(dt) {
+    const hover = this.hover, want = hover.want;
+    const record = want != null && want !== 'mochi' ? this.things.get(want) || null : null;
+    const root = want === 'mochi' ? (this.mochi && this.mochi.visible ? this.mochi : null) : record ? record.root : null;
+    if (root !== hover.root) {
+      for (const shell of hover.shells) shell.parent && shell.parent.remove(shell);
+      hover.shells = root ? outline(root, hover.materials) : [];
+      if (root && record && record.tether) hover.shells.push(...outline(record.tether.handle, hover.materials));   // and the handle of its string
+      hover.root = root;
+      if (root) hover.level = Math.min(hover.level, 0.35);
+    }
+    hover.level = clamp(hover.level + (root ? dt * 8 : -dt * 8), 0, 1);
+    this.room.renderer.getDrawingBufferSize(this.pixels);
+    const pulse = this.calm ? 1 : 0.88 + 0.12 * Math.sin(this.clock * 4);
+    for (const material of hover.materials) {
+      material.uniforms.opacity.value = hover.level * pulse * material.userData.alpha;
+      material.uniforms.size.value.copy(this.pixels);
+    }
+  }
+
+  /** A knock of the hand on the floor at [x, z]: a ring of light spreads from it and fades. */
+  knock(at) {
+    const ring = buildFloorGlow(0.12, 'rgba(255,255,255,');
+    ring.position.set(at[0], 0.008, at[1]);
+    ring.visible = true;
+    this.room.scene.add(ring);
+    const began = this.clock;
+    const layer = {
+      frame: () => {
+        const t = (this.clock - began) / 0.45;
+        if (t >= 1) {
+          this.room.scene.remove(ring); ring.material.map.dispose(); ring.material.dispose(); ring.geometry.dispose();
+          this.layers.splice(this.layers.indexOf(layer), 1);
+          return;
+        }
+        ring.scale.setScalar(1 + 2.5 * t);
+        ring.material.opacity = 0.9 * (1 - t);
+      },
+    };
+    this.layers.push(layer);
   }
 
   /** Lit lamps and the light dot borrow the room's three small lights. */
@@ -429,9 +534,11 @@ export class View {
     // small things are hard to hit: take the nearest one within a few pixels
     let best = null, bestDistance = 18;
     for (const record of this.things.values()) {
-      const at = room.toPage(record.root.position);
-      const distance = Math.hypot(at.x - clientX, at.y - clientY);
-      if (distance < bestDistance) { best = record; bestDistance = distance; }
+      for (const place of record.tether ? [record.root.position, record.tether.end] : [record.root.position]) {   // the end of a string takes its ball
+        const at = room.toPage(place);
+        const distance = Math.hypot(at.x - clientX, at.y - clientY);
+        if (distance < bestDistance) { best = record; bestDistance = distance; }
+      }
     }
     if (best) { result.thing = best.id; result.kind = best.kind; result.point = best.root.position.toArray(); return result; }
     if (floorHit) result.point = [floorHit.x, 0, floorHit.z];
@@ -442,6 +549,60 @@ export class View {
 }
 
 function easeOut(t) { const u = 1 - t; return 1 - u * u * u; }
+
+/**
+ * One line of the rim: each face drawn from behind, pushed out along its normal by `px` pixels of the drawing
+ * buffer. The wider line is drawn first.
+ */
+function outlineMaterial(px, colour, alpha, order) {
+  const material = new THREE.ShaderMaterial({
+    uniforms: { px: { value: px }, size: { value: new THREE.Vector2(1, 1) }, color: { value: new THREE.Color(colour) }, opacity: { value: 0 } },
+    vertexShader: `uniform float px; uniform vec2 size;
+      void main() {
+        vec4 at = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec2 way = (projectionMatrix * vec4(normalize(normalMatrix * normal), 0.0)).xy;
+        if (dot(way, way) > 1e-12) at.xy += normalize(way) * px * 2.0 / size * at.w;
+        gl_Position = at;
+      }`,
+    fragmentShader: `uniform vec3 color; uniform float opacity;
+      void main() { gl_FragColor = vec4(color, opacity); }`,
+    side: THREE.BackSide, transparent: true, depthWrite: false, toneMapped: false,
+  });
+  material.userData.alpha = alpha;
+  material.userData.order = order;
+  return material;
+}
+
+/** Lays a rim on the larger visible parts of `root` (eyes and other small parts go without). Gives the rims. */
+function outline(root, materials) {
+  root.updateMatrixWorld(true);
+  const parts = [], scale = new THREE.Vector3();
+  root.traverse(node => {
+    if (!node.isMesh || node.userData.rim || !node.geometry || !node.geometry.attributes.normal) return;
+    const m = node.material;
+    if (!m || m.visible === false || (m.transparent && m.opacity < 0.2)) return;
+    let seen = true;
+    for (let up = node; up; up = up.parent) if (up.visible === false) { seen = false; break; }
+    if (!seen) return;
+    if (!node.geometry.boundingSphere) node.geometry.computeBoundingSphere();
+    node.getWorldScale(scale);
+    parts.push([node, node.geometry.boundingSphere.radius * Math.max(scale.x, scale.y, scale.z)]);
+  });
+  const largest = Math.max(0, ...parts.map(p => p[1]));
+  const shells = [];
+  for (const [node, size] of parts) {
+    if (size < OUTLINE.least * largest) continue;
+    for (const material of materials) {
+      const shell = new THREE.Mesh(node.geometry, material);
+      shell.userData.rim = true;
+      shell.renderOrder = 10 + material.userData.order;
+      shell.raycast = () => {};                   // the rim is never what the pointer picks
+      node.add(shell);
+      shells.push(shell);
+    }
+  }
+  return shells;
+}
 
 /** The size a thing of a kind is drawn at when only its look is known (a belief of the map). */
 export function extentFromLook(kind, look) {

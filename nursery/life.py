@@ -54,7 +54,8 @@ from vitals import Vitals
 
 def fresh() -> dict:
     return {"n": 0, "pay": {}, "needs": np.zeros(5), "hungry": 0, "events": {}, "modes": {},
-            "said": {}, "doing": {}, "focus": 0, "speak": 0, "lie": 0, "mood": 0.0, "trust": 0.0}
+            "said": {}, "doing": {}, "focus": 0, "speak": 0, "lie": 0, "mood": 0.0, "trust": 0.0,
+            "fancies": 0, "quirks": {}}
 
 
 def count(tally, mind, sensed, answers, shown, mode, doing) -> None:
@@ -74,6 +75,10 @@ def count(tally, mind, sensed, answers, shown, mode, doing) -> None:
     if mind.said is not None:
         tally["said"][mind.said] = tally["said"].get(mind.said, 0) + 1
     tally["focus"] += int(mind.view["focus"] is not None)
+    tally["fancies"] += int(mind.view.get("fancied") is not None)
+    quirk = mind.view.get("quirk")
+    if quirk is not None and quirk["event"] is not None:
+        tally["quirks"][quirk["event"]] = tally["quirks"].get(quirk["event"], 0) + 1
     tally["speak"] += int(answers[SLOT["voice"]] == 1)
     tally["lie"] += int(answers[SLOT["lie"]] == 1)
 
@@ -91,6 +96,7 @@ def report(tally, t, seconds, keeper, mind) -> dict:
         "keeper": {"temper": keeper.temper, "answered": keeper.answered, "hand": keeper.shown,
                    "came": keeper.came, "comforted": keeper.comforted, **keeper.count},
         "words": int(len(mind.repertoire.words())),
+        "fancies": tally["fancies"], "quirks": tally["quirks"],
         "as_mother": {doing: [round(float(v), 2) for v in same / max(1, n_)] + [n_]
                       for doing, (same, n_) in tally["doing"].items()},
         "ms": round(1e3 * seconds / n, 1),
@@ -99,6 +105,9 @@ def report(tally, t, seconds, keeper, mind) -> dict:
 
 def life(a) -> None:
     os.makedirs(a.out, exist_ok=True)
+    if json.loads(a.fancy):         # the school's own constants of a fancy (the mind's are the contract's)
+        import mind as mind_rules
+        mind_rules.FANCY.update(json.loads(a.fancy))
     if a.brain:
         brain = Brain.load(a.brain)
         brain.reset()               # one stream, begun afresh
@@ -204,6 +213,9 @@ if __name__ == "__main__":
                    help="born: the Mochi of this life has the traits of its seed (spec mind.traits)")
     p.add_argument("--mother", default="{}", help="the mother's settings, as JSON")
     p.add_argument("--keeper", default="{}", help="the keeper's settings, as JSON")
+    p.add_argument("--fancy", default="{}",
+                   help="the constants of a fancy for this life (spec mind.fancy), as JSON: a school "
+                        "that wants its rows to hold more fancies than a life in the page brings")
     p.add_argument("--moments", type=int, default=4000)
     p.add_argument("--lead", type=float, default=1.0, help="the share of stretches the mother leads")
     p.add_argument("--stretch", type=int, default=150)

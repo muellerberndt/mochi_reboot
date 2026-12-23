@@ -29,14 +29,17 @@ mod support;
 
 use mochi_mind::brain::{Focus, MapThing, Source};
 use mochi_mind::coding::made_up_draws;
-use mochi_mind::mind::{Event, Genes, Mind, RoomPay, Seen, Sensed, What};
+use mochi_mind::mind::{Event, Genes, Mind, QuirkView, RoomPay, Seen, Sensed, What};
 use mochi_mind::num::round_half_even;
+use mochi_mind::quirk::QuirkDid;
 use mochi_mind::recall::Did;
 use mochi_mind::spec::{spec, SLOTS};
 use mochi_mind::traits::Traits;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use support::{did_number, kept_of, marks_of, of_this_contract, weighted, Fed, Life, RecordedBrain, Worst};
+use support::{
+    did_number, kept_of, marks_of, of_this_contract, quirk_did_number, quirks_of, weighted, Fed, Life, RecordedBrain, Worst,
+};
 
 /// The events of a life, as `check/record.py` numbers them.
 const MOVE: i64 = 1;
@@ -44,6 +47,7 @@ const HEAR: i64 = 2;
 const MOMENT: i64 = 3;
 const LAY: i64 = 4;
 const SCOLD: i64 = 5;
+const KNOCK: i64 = 6;
 
 /// Bits of a moment's flags, as `check/record.py` numbers them.
 const FRIGHT: u32 = 0;
@@ -61,6 +65,7 @@ const AROUSAL: u32 = 11;
 const REWARD: u32 = 12;
 const REACHED: u32 = 13;
 const HAND: u32 = 14;
+const SOUGHT: u32 = 15;
 
 /// The events the mind reads, in the order of the bits of the record's `events`.
 const EVENTS: [Event; 8] =
@@ -87,6 +92,16 @@ struct Counted {
     faded: u64,
     named: u64,
     pointed: u64,
+    /// What the memory of quirks did, moments a wanted kind drew the eyes, fancies.
+    quirk_bound: u64,
+    quirk_own: u64,
+    quirk_stopped: u64,
+    quirk_faded: u64,
+    sought: u64,
+    fancied: u64,
+    /// Moments something sudden took the head, and knocks.
+    oriented: u64,
+    knocks: u64,
     said: BTreeMap<String, u64>,
     /// The mood and the trust at the end of the life.
     mood: f64,
@@ -99,7 +114,10 @@ fn arr<const N: usize>(values: Vec<f64>) -> [f64; N] {
 
 /// The genes a life was recorded with: the born ones, and those the record names.
 fn genes(about: &Value) -> Genes {
-    Genes::born().given(&about["genes"]).unwrap_or_else(|refusal| panic!("the life's genes: {refusal}"))
+    // the records were lived at the brain's own arousal threshold while lying unless a life
+    // says otherwise (`mind/check/record.py`)
+    let born = Genes { sleep_calm: 0.0, ..Genes::born() };
+    born.given(&about["genes"]).unwrap_or_else(|refusal| panic!("the life's genes: {refusal}"))
 }
 
 /// One thing as the reference mind read it from the map: its bearing, distance and look where
@@ -179,6 +197,41 @@ fn remembered(life: &mut Life, mind: &Replayed, event: Option<Did>, at: &str, wo
     }
 }
 
+/// The memory of quirks against the record, where the mind keeps one: what it did (`event`)
+/// and the kind it did it to, the kind whose quirk shows and its acts, the open window, the two
+/// counts of moments and what it keeps.
+fn quirked(life: &mut Life, mind: &Replayed, event: Option<QuirkDid>, at: &str, worst: &mut Worst) {
+    if !mind.recall.quirk_on {
+        return;
+    }
+    let (memory, show) = (&mind.recall.quirk, mind.recall.rule.show);
+    assert_eq!(quirk_did_number(event), life.int("qk_event"), "{at}: what the memory of quirks did");
+    assert_eq!(memory.at.map_or(-1, |kind| kind as i64), life.int("qk_at"), "{at}: the kind it did it to");
+    let (kind, acts) = memory.shown(show);
+    assert_eq!(kind.map_or(-1, |k| k as i64), life.int("qk_kind"), "{at}: the kind whose quirk shows");
+    let acts: Vec<f64> = acts.iter().map(|act| act.unwrap_or(-1) as f64).collect();
+    assert_eq!(acts, life.take("qk_acts", SLOTS), "{at}: the acts of the quirk that shows");
+    let window = life.int("qk_window");
+    assert_eq!(memory.window.as_ref().map_or(-1, |w| w.k as i64), window, "{at}: the kind of the open window");
+    if let Some(open) = &memory.window {
+        let followed = memory.followed(show);
+        assert_eq!(open.rows.len() as i64, life.int("qk_rows"), "{at}: moments of the window");
+        let flags = open.paid as i64 | (followed.is_some() as i64) << 1;
+        assert_eq!(flags, life.int("qk_flags"), "{at}: the window paid, followed");
+        worst.one("quirk followed", followed.unwrap_or(0.0), life.one("qk_followed"));
+        assert_eq!(marks_of(&open.rows), life.int("qk_marks"), "{at}: the answers and marked acts of the window");
+    }
+    assert_eq!((memory.since, memory.delighted), (life.int("qk_since"), life.int("qk_delighted")), "{at}: the counts of moments");
+    worst.one("memory of quirks (sum)", weighted(&quirks_of(memory)), life.one("qk_all"));
+    if life.flag("qk_every") {
+        for k in 0..memory.hold.len() {
+            worst.one("quirk tape (sum)", weighted(&memory.tape[k]), life.one("qk_tape"));
+            worst.one("quirk hold", memory.hold[k], life.one("qk_hold"));
+            assert_eq!(memory.paid[k], life.int("qk_paid"), "{at}: paid windows of the quirk {k}");
+        }
+    }
+}
+
 fn replay(name: &str) -> (Worst, Counted, Value) {
     of_this_contract(name);
     let s = spec();
@@ -225,6 +278,7 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
     let standard = traits == Traits::standard();
     assert_eq!(about["born"].as_bool(), Some(!standard), "{name}: a life with no traits given is of the standard Mochi");
     let gene = genes(&about);
+    let tasted = &s.traits.tasted;
     let mut call = Fed::with_normals(&life.take("call_normals", made_up_draws()));
     let mut mind =
         Mind::with_chance(brain, number(&about["handed"]), gene.clone(), traits.clone(), Fed::default(), Fed::default(), &mut call)
@@ -241,6 +295,7 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
     assert_eq!(mind.brain.consolidated, set, "{name}: what the mind set the consolidation to");
     // what the traits make of the contract's rules for this Mochi
     assert_eq!(mind.traits, traits);
+    assert_eq!(Some(mind.recall.quirk_on), about["quirks"].as_bool(), "{name}: whether the mind keeps a memory of quirks");
     assert_eq!(mind.repertoire.take, s.repertoire.take * traits.keen, "{name}: the chance of a word, times `keen`");
     assert_eq!(mind.repertoire.take, number(&about["own_take"]), "{name}: the chance of a word the reference began at");
     assert_eq!(s.fright.speed / traits.jumpy, number(&about["fast_from"]), "{name}: the speed of a hand that frightens");
@@ -289,6 +344,7 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
             assert!(mind.heard.is_none() && mind.things.is_empty(), "{at}: nothing on the ear, no things");
             assert!(mind.hand_at.is_none() && mind.pointed.is_none(), "{at}: no hand seen, nothing shown");
             remembered(&mut life, &mind, mind.recall.event, &at, &mut worst);
+            quirked(&mut life, &mind, mind.recall.quirk.event, &at, &mut worst);
             counted.moves += 1;
             continue;
         }
@@ -343,6 +399,12 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
             counted.laid += 1;
             continue;
         }
+        if tag == KNOCK {
+            let place = life.take("knock_place", 2);
+            mind.knock([place[0], place[1]]);
+            counted.knocks += 1;
+            continue;
+        }
         assert_eq!(tag, MOMENT, "an event of the life");
         let at = format!("{name}, moment {}", counted.moments);
         let flags = life.int("flags") as u32;
@@ -351,8 +413,12 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
         // -- what the mind takes from outside
         let room_pay = life.take("pay", 5);
         let mask = life.int("events") as u32;
+        let sounds: Vec<(String, i64)> = (0..life.int("snd_n"))
+            .map(|_| (s.orient.events[life.int("snd_name") as usize].clone(), life.int("snd_id")))
+            .collect();
         let seen: Vec<Seen> = (0..life.int("seen_n"))
             .map(|_| Seen {
+                id: life.int("seen_id"),
                 kind: life.int("seen_kind") as usize,
                 place: arr(life.take("seen_place", 2)),
                 look: arr(life.take("seen_look", 8)),
@@ -375,6 +441,7 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
                 hit: room_pay[4],
             },
             events: EVENTS.iter().enumerate().filter(|(bit, _)| mask & (1 << bit) != 0).map(|(_, event)| *event).collect(),
+            sounds,
             head: life.one("head"),
             raw_needs: arr(life.take("raw_needs", 5)),
             passed: life.int("passed"),
@@ -414,6 +481,7 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
         } else {
             None
         };
+        let turned = has(FOCUS) && life.flag("focus_turned");
         let gains = if has(GAINS) {
             let count = life.int("gains_n") as usize;
             Some(life.take("gains", count))
@@ -437,6 +505,19 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
         let attended = life.int("attended");
         let attended = if attended < 0 { None } else { Some(attended as usize) };
         let focused = life.flag("focused");
+        let toy = match life.int("toy") {
+            kind if kind < 0 => None,
+            kind => Some((kind as usize, life.one("toy_far"), life.int("toy_since"))),
+        };
+        let likes = life.take("likes", tasted.len());
+        let (since_fancy, fancied) = (life.int("fancy_since"), life.int("fancied"));
+        let oriented = life.int("oriented");
+        let orient = if life.flag("orient_on") {
+            Some((life.take("orient_place", 2), life.int("orient_left"), life.int("orient_why")))
+        } else {
+            None
+        };
+        let (habits, habit_sum, seen_at) = (life.int("habit_n"), life.one("habit_sum"), life.int("where_n"));
         let (head_to, curiosity, total) = (life.one("head_to"), life.one("curiosity"), life.one("total"));
         let taught = life.one("taught");
         let asleep_for = life.int("asleep_for");
@@ -503,6 +584,7 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
         brain.things = things.clone();
         brain.surprise = surprise;
         brain.focus_sensing = focus_sensing;
+        brain.turned = turned;
         brain.focus_after = focus_after.clone();
         brain.gains = gains;
         brain.answers = own.clone();
@@ -538,6 +620,35 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
         }
         worst.one("things read (sum)", weighted(&read_row), read_sum);
         assert_eq!(mind.attended, (attended, focused), "{at}: the thing the eyes rest on");
+        assert_eq!(mind.sought, has(SOUGHT), "{at}: whether a wanted kind drew the eyes");
+        counted.sought += mind.sought as u64;
+        match (mind.toy, toy) {
+            (Some((kind, far, since)), Some((want_kind, want_far, want_since))) => {
+                assert_eq!((kind, since), (want_kind, want_since), "{at}: the toy watched and its moments");
+                worst.one("toy distance", far, want_far);
+            }
+            (got, want) => assert!(got.is_none() && want.is_none(), "{at}: the toy watched: {got:?} against {want:?}"),
+        }
+        let held_likes: Vec<f64> = tasted.iter().map(|kind| mind.taste[*kind]).collect();
+        worst.all("taste", &held_likes, &likes);
+        assert_eq!(mind.since_fancy, since_fancy, "{at}: moments since the last fancy");
+        assert_eq!(mind.fancied.map_or(-1, |kind| kind as i64), fancied, "{at}: the kind fancied");
+        counted.fancied += mind.fancied.is_some() as u64;
+        // the orienting reflex
+        let whys: Vec<&str> = s.orient.events.iter().map(|e| e.as_str()).chain(["word", "knock", "new"]).collect();
+        let why_number = |why: &Option<String>| why.as_ref().map_or(-1, |why| whys.iter().position(|w| w == why).unwrap() as i64);
+        assert_eq!(why_number(&mind.oriented), oriented, "{at}: what took the head");
+        counted.oriented += mind.oriented.is_some() as u64;
+        match (&mind.orient, &orient) {
+            (Some(held), Some((place, left, why))) => {
+                worst.all("orient place", &held.place, place);
+                assert_eq!((held.left, why_number(&Some(held.why.clone()))), (*left, *why), "{at}: what holds the head");
+            }
+            (held, want) => assert!(held.is_none() && want.is_none(), "{at}: what holds the head: {held:?} against {want:?}"),
+        }
+        assert_eq!(mind.habit.len() as i64, habits, "{at}: the sources with a habit");
+        worst.one("habit (sum)", weighted(&mind.habit.values().copied().collect::<Vec<_>>()), habit_sum);
+        assert_eq!(mind.seen_at.len() as i64, seen_at, "{at}: the things the eyes saw");
         assert_eq!(mind.pointed, pointed, "{at}: the kind the hand last showed, and the moments since");
         if has(GAINS) {
             let asked = mind.brain.gains_asked.borrow();
@@ -693,6 +804,24 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
             Some(Did::Named) => counted.named += 1,
             None => {}
         }
+        let quirk_view = mind.recall.quirk_on.then(|| {
+            let held = &mind.recall.quirk;
+            let event = mind.view.quirk.and_then(|q| q.event);
+            QuirkView { kind: held.shown(mind.recall.rule.show).0, event, at: event.and(held.at) }
+        });
+        assert_eq!(mind.view.quirk, quirk_view, "{at}: the view's reading of the memory of quirks");
+        assert_eq!(mind.view.fancied, mind.fancied, "{at}: the kind fancied in the view");
+        assert_eq!(mind.view.orient, mind.oriented, "{at}: what took the head, in the view");
+        assert!(mind.recall.quirk.event.is_none(), "{at}: what the memory of quirks did is told once");
+        let did = mind.view.quirk.and_then(|q| q.event);
+        quirked(&mut life, &mind, did, &at, &mut worst);
+        match did {
+            Some(QuirkDid::Bound) => counted.quirk_bound += 1,
+            Some(QuirkDid::Own) => counted.quirk_own += 1,
+            Some(QuirkDid::Stopped) => counted.quirk_stopped += 1,
+            Some(QuirkDid::Faded) => counted.quirk_faded += 1,
+            None => {}
+        }
         let view_shown = life.int("view_shown");
         assert_eq!(mind.view.shown.map_or(-1, |kind| kind as i64), view_shown, "{at}: the kind the hand shows in the view");
         counted.moments += 1;
@@ -721,6 +850,15 @@ fn replay(name: &str) -> (Worst, Counted, Value) {
         (count("bound"), count("stopped"), count("faded"), count("named"))
     );
     assert_eq!(counted.pointed, count("pointed"));
+    assert_eq!(
+        (counted.quirk_bound, counted.quirk_own, counted.quirk_stopped, counted.quirk_faded),
+        (count("quirk_bound"), count("quirk_own"), count("quirk_stopped"), count("quirk_faded")),
+        "{name}: what the memory of quirks did"
+    );
+    assert_eq!((counted.sought, counted.fancied), (count("sought"), count("fancy_fired")), "{name}: eyes drawn, fancies");
+    let turns = ["orient_event", "orient_word", "orient_knock", "orient_new"].iter().map(|case| count(case)).sum::<u64>();
+    assert_eq!((counted.oriented, counted.knocks), (turns, count("knocks")), "{name}: what took the head, knocks");
+    assert_eq!(Some(mind.gene.orient), about["orient"].as_bool(), "{name}: the gene `orient`");
     let said_tally: BTreeMap<String, u64> =
         tally["said"].as_object().unwrap().iter().map(|(what, n)| (what.clone(), n.as_u64().unwrap())).collect();
     assert_eq!(counted.said, said_tally, "{name}: the utterances by what they are");
@@ -757,7 +895,7 @@ fn shown(name: &str, worst: &Worst, counted: &Counted) {
 /// The pay, the mood and the trust are sums, products and comparisons of the same numbers in
 /// the same order on both sides, and the sums are Python's: each is the reference's number to
 /// the last digit.
-const EXACT: [&str; 6] = ["curiosity pay", "total pay", "taught pay", "reward", "mood", "trust"];
+const EXACT: [&str; 7] = ["curiosity pay", "total pay", "taught pay", "reward", "mood", "trust", "taste"];
 
 /// The bounds of a replay: every compared quantity within 1e-9, and those of `EXACT` the same
 /// number.
@@ -804,6 +942,7 @@ fn the_led_life_in_the_flat_room() {
     assert!(Genes::born().consolidation == Some(0.0) && about["genes"].get("consolidation").is_none());
     assert_eq!(consolidation(&about), (Some(2.0), Some(0.0)), "the small brain's recall consolidation, set to the gene");
     assert!(counted.laid >= 5, "words a keeper laid");
+    assert!(counted.bound >= 1 && counted.faded >= 1, "a treat binds a trick to a word, and a tape followed and not paid loses of its hold");
     assert!(counted.frights >= 1 && event(&about, "hit") >= 1, "a fright and a hit");
     assert!(met(&about, "taught_apart") >= 10, "the brain learns from the whole pay where the player's parts are less");
     assert!(met(&about, "lift_calm") >= 1, "lifted at a trust that takes no fright of it");
@@ -822,7 +961,8 @@ fn the_led_life_in_the_flat_room() {
     assert!(fright_met(&about, "stopped: a shouted word, over no tape") >= 1);
     assert!(met(&about, "stop_heard") >= 1, "the stopped word heard again shows its tape from the hearing on");
     assert!(met(&about, "stop_shown") >= 10, "the sense shows the rest of every slot");
-    assert!(met(&about, "stop_sound") >= 1 && met(&about, "stop_hand") >= 1, "a stop by a sharp sound, and one by the hand");
+    // a stop by the hand is met in the life `made`
+    assert!(met(&about, "stop_sound") >= 1, "a stop by a sharp sound");
     assert!(fright_met(&about, "no word on the ear") >= 1, "a fright with no word on the ear binds nothing");
 }
 
@@ -837,8 +977,8 @@ fn the_life_alone_on_the_plain_coding() {
     assert!(met(&about, "retunes") >= 2, "a word heats the choice and lets it cool");
     assert!(met(&about, "roused") >= 1, "a word rouses the brain");
     assert!(met(&about, "passed_over") >= 5, "moments after which the room ran more than one of its own");
-    assert!(counted.bound >= 1, "a treat binds a trick to a word");
-    assert!(counted.faded >= 1, "a tape followed and not paid loses of its hold");
+    // a trick bound to a word, a tape that fades and a fright in a paid window are met in the
+    // lives `led`, `made` and `born`
     assert!(met(&about, "lift_tie") >= 1, "lifted at the trust the contract names: no fright");
     assert!(met(&about, "taught_apart") >= 10, "the brain learns from the whole pay where the player's parts are less");
     // a rest teaches through the consolidation: at the born consolidation of 0 a sleep holds
@@ -849,7 +989,6 @@ fn the_life_alone_on_the_plain_coding() {
     // the stop of the memory of words: bound once, and not where the window was paid or the
     // word names a kind
     assert!(counted.stopped >= 1 && met(&about, "stop_sound") >= 1 && met(&about, "stop_shown") >= 1);
-    assert!(fright_met(&about, "a window paid before") >= 1, "a fright in a paid window binds no stop");
     assert!(fright_met(&about, "a word that names a kind") >= 1, "a word that names a kind takes no stop");
     // sharp sounds, and a start of the three moments its gene names over the brain's own answers
     assert_eq!(about["genes"]["startle"], 3);
@@ -937,7 +1076,7 @@ fn the_made_up_brain_on_the_tuned_coding() {
     assert!(event(&about, "took") >= 1 && event(&about, "dropped") >= 1, "a thing taken, and let go at a fright");
     assert!(counted.starts >= 24, "frights stop the body for the six moments a mind is born with");
     // the memory of words
-    assert!(counted.laid >= 5 && counted.bound >= 1 && counted.faded >= 1 && counted.named >= 3);
+    assert!(counted.laid >= 5 && counted.bound >= 1 && counted.named >= 3);
     assert!(met(&about, "gone") >= 1, "a trace goes for a new sound");
     assert!(met(&about, "wanted") >= 5 && met(&about, "wanted_hand") >= 1, "a word wants a thing, and one the hand");
     assert!(met(&about, "over_a_word") >= 1, "a word heard with another on the ear");
@@ -1078,4 +1217,54 @@ fn the_life_of_a_mochi_with_traits_of_its_own() {
     assert!(about["take"].is_null() && about["take_times"].as_f64().is_some());
     assert!(met(&about, "keen_decided") >= 1, "a sound taken up or left by the trait");
     assert!(counted.taken >= 1 && counted.hearings >= 10);
+}
+
+#[test]
+fn the_made_up_brain_with_toys_it_comes_to_like() {
+    // a room with three toys behind the body, a ball in the mouth and a keeper who treats, a
+    // brain that looks where it is told and is surprised at two moments
+    let (worst, counted, about) = replay("toys");
+    shown("toys", &worst, &counted);
+    held(&worst);
+    assert_eq!((&about["coding"], &about["brain"], &about["map"]), (&Value::from("plain"), &Value::from("made"), &Value::from("plain")));
+    assert_eq!(about["quirks"], true, "the mind keeps a memory of quirks");
+    // quirks: a treat with no word binds one, its own delights make one, a fright binds a stop,
+    // one shows and another fades
+    assert!(counted.quirk_bound >= 1 && met(&about, "quirk_bound") >= 1, "a treat with no word on the ear binds a quirk");
+    assert!(counted.quirk_own >= 1 && met(&about, "quirk_made") >= 1, "its own delights make a quirk");
+    assert!(counted.quirk_stopped >= 1, "a fright binds a stop");
+    assert!(met(&about, "quirk_shows") >= 1 && met(&about, "quirk_sense") >= 1, "a quirk shows, and the sense shows it");
+    assert!(counted.quirk_faded >= 1, "a quirk followed and not paid loses of its hold");
+    assert!(met(&about, "quirk_paid") >= 1 && met(&about, "quirk_worded") >= 1, "a window paid; a treat a word takes");
+    // the search of the eyes: a wanted kind draws them against another focus
+    assert!(counted.sought >= 1 && met(&about, "sought_over") >= 1, "a wanted kind draws the eyes from another");
+    // liking: a treat, a delight and a fright move a taste, and the tastes are pulled back
+    for case in ["like_treat", "like_delight", "like_fright", "like_back"] {
+        assert!(met(&about, case) >= 1, "{case}");
+    }
+    assert!(worst.of("taste") == 0.0, "the tastes are the reference's numbers");
+    // the fancy: one fires on a tie, and none where the body is calm, holds a toy, hears a word
+    // or has a toy of the best kind within reach
+    assert!(counted.fancied >= 1 && met(&about, "fancy_fired") >= 1 && met(&about, "fancy_tie") >= 1);
+    for case in ["fancy_calm", "fancy_mouth", "fancy_word", "fancy_near"] {
+        assert!(met(&about, case) >= 1, "no fancy: {case}");
+    }
+}
+
+#[test]
+fn the_made_up_brain_with_sudden_things_about_it() {
+    // a bell rung where the eyes saw it and at the body, knocks on the floor, words with the
+    // keeper's hand about, and a brain whose focus turns to what is new
+    let (worst, counted, about) = replay("sudden");
+    shown("sudden", &worst, &counted);
+    held(&worst);
+    assert_eq!((&about["coding"], &about["brain"]), (&Value::from("plain"), &Value::from("made")));
+    assert_eq!(about["orient"], true, "the gene `orient`");
+    assert!(met(&about, "orient_event") >= 1, "a bell rung where the eyes saw it takes the head");
+    assert!(met(&about, "orient_word") >= 1, "a word turns the head to the hand");
+    assert!(met(&about, "orient_knock") >= 1 && counted.knocks >= 4, "a knock on the floor takes the head");
+    assert!(met(&about, "orient_new") >= 1, "the brain's own turn to what is new is named");
+    assert!(met(&about, "orient_held") >= 1, "something sudden holds the eyes");
+    assert!(met(&about, "orient_worn") >= 1, "a source that comes again and again wears off");
+    assert!(met(&about, "orient_own") >= 1, "a sound of its own doing turns nothing");
 }

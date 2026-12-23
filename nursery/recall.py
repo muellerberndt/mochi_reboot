@@ -106,6 +106,53 @@ def trick(answers, marks) -> np.ndarray:
     return stretches(done[-SPAN:])
 
 
+def bind(tape: np.ndarray, done: np.ndarray, rate: float) -> None:
+    """A paid window moves a tape (stretches by answers, changed in place). A stretch the tape
+    holds nothing of takes the window's answers as they were, another moves toward them by
+    `rate`, and a stretch past the end of the window's trick loses `rate` of what it holds."""
+    for b in range(BINS):
+        if done[b, 0] < 0:
+            tape[b] -= rate * tape[b]
+            continue
+        row = np.zeros(sum(SLOTS))
+        row[STARTS + done[b]] = 1.0
+        tape[b] = row if not tape[b].any() else tape[b] + rate * (row - tape[b])
+
+
+def acts_of(row: np.ndarray, show: float) -> dict:
+    """The answer of each slot a stretch of a tape shows (the tape times its hold)."""
+    acts = {}
+    for s, (start, width) in enumerate(zip(STARTS, SLOTS)):
+        part = row[start:start + width]
+        if part.max() >= show:
+            acts[s] = int(part.argmax())
+    return acts
+
+
+def kept_to(answers, tape: np.ndarray, show: float) -> float | None:
+    """The share of a shown tape's acts that the answers of a window gave, None where the
+    tape (times its hold) showed none in the stretches lived. The acts of a tape are its
+    answers that are no rest (a hop, a take, a turn); a tape of rest alone counts every
+    answer."""
+    done = stretches(answers)
+    cells = []
+    for b in range(BINS):
+        if done[b, 0] < 0:
+            break
+        for s, answer in acts_of(tape[b], show).items():
+            cells.append((answer != RESTING[s], answer == done[b, s]))
+    acts = [same for act, same in cells if act]
+    counted = acts or [same for _, same in cells]
+    return sum(counted) / len(counted) if counted else None
+
+
+def faded(hold: float, paid: int, rule: dict) -> float:
+    """The hold of a tape that was followed with nothing after it: `fade` times itself, and
+    never under `floor_per_paid` times its paid windows, at most `floor_most`."""
+    floor = min(float(rule["floor_most"]), float(rule["floor_per_paid"]) * float(paid))
+    return max(min(floor, hold), hold * float(rule["fade"]))
+
+
 class Recall:
     def __init__(self, repertoire, **rules) -> None:
         unknown = set(rules) - set(RULES)
@@ -123,6 +170,7 @@ class Recall:
         self.past: list = []                # the last `before` moments: answers and marked acts
         self.wanted: list | None = None     # the kind a word wants, moments left, how strongly
         self.event: str | None = None       # what the last call did: "bound", "stopped", "faded", "named"
+        self.quirk = None                   # the memory of quirks (`quirk.py`), which shows through this sense
 
     # -- kept trace by trace with the repertoire
 
@@ -208,14 +256,7 @@ class Recall:
         done = trick([a for a, _ in lived], [m for _, m in lived])
         if not self.bound(k):
             self.tape[k] = 0.0          # what it held has faded: the window is taken as it was
-        for b in range(BINS):
-            if done[b, 0] < 0:          # past the end of this trick: the tape holds less of it
-                self.tape[k, b] -= self.rule["rate"] * self.tape[k, b]
-                continue
-            row = np.zeros(sum(SLOTS))
-            row[STARTS + done[b]] = 1.0
-            self.tape[k, b] = row if not self.tape[k, b].any() else (
-                self.tape[k, b] + self.rule["rate"] * (row - self.tape[k, b]))
+        bind(self.tape[k], done, self.rule["rate"])
         self.hold[k] += self.rule["gain"] * (1.0 - self.hold[k])
         self.paid[k] += 1
         self.name[k] = 0.0
@@ -236,11 +277,7 @@ class Recall:
             return
         if not self.bound(k):
             self.tape[k] = 0.0          # what it held has faded: the stop is taken as it is
-        rest = np.zeros(sum(SLOTS))
-        rest[STARTS + RESTING] = 1.0
-        for b in range(BINS):
-            self.tape[k, b] = rest if not self.tape[k, b].any() else (
-                self.tape[k, b] + self.rule["rate"] * (rest - self.tape[k, b]))
+        bind(self.tape[k], np.tile(RESTING, (BINS, 1)), self.rule["rate"])
         self.hold[k] += self.rule["gain"] * (1.0 - self.hold[k])
         self.paid[k] += 1
         self.name[k] = 0.0
@@ -282,27 +319,14 @@ class Recall:
         if w is None or not w["answers"]:
             return None
         k = w["k"]
-        done, tape = stretches(w["answers"]), self.tape[k] * self.hold[k]
-        cells = []
-        for b in range(BINS):
-            if done[b, 0] < 0:
-                break
-            for s, (start, width) in enumerate(zip(STARTS, SLOTS)):
-                part = tape[b, start:start + width]
-                if part.max() >= self.rule["show"]:
-                    cells.append((int(part.argmax()) != RESTING[s], int(part.argmax()) == done[b, s]))
-        acts = [same for act, same in cells if act]
-        counted = acts or [same for _, same in cells]
-        return sum(counted) / len(counted) if counted else None
+        return kept_to(w["answers"], self.tape[k] * self.hold[k], self.rule["show"])
 
     def _close(self) -> None:
         """The window ends. A tape that was followed and not paid loses of its hold."""
         w = self.window
         if w is not None and w["shown"] and not w["paid"] and (self.followed() or 0.0) >= 0.5:
             k = w["k"]
-            floor = min(float(self.rule["floor_most"]),
-                        float(self.rule["floor_per_paid"]) * float(self.paid[k]))
-            self.hold[k] = max(min(floor, self.hold[k]), self.hold[k] * self.rule["fade"])
+            self.hold[k] = faded(float(self.hold[k]), int(self.paid[k]), self.rule)
             self.event = "faded"
         self.window = None
 
@@ -320,13 +344,17 @@ class Recall:
     def read(self) -> np.ndarray:
         """The sense `recall`, `(1, 35)`."""
         out = np.zeros((1, WIDTH))
+        quirk = self.quirk is not None and not self._on() and self.quirk.on()
         if self._on():
             k, age = self.window["k"], len(self.window["answers"])
             out[0, 1:4] = along(self.known(k), 3)
             out[0, 4:4 + sum(SLOTS)] = self.tape[k, age // BIN] * self.hold[k]
+        elif quirk:         # no word on the ear: the quirk of the toy the eyes rest on
+            out[0, 1:4] = along(self.quirk.known(), 3)
+            out[0, 4:4 + sum(SLOTS)] = self.quirk.row()
         if self.wanted is not None:
             out[0, 4 + sum(SLOTS) + self.wanted[0]] = self.wanted[2]
-        out[0, 0] = float(not self._on() and self.wanted is None)
+        out[0, 0] = float(not self._on() and not quirk and self.wanted is None)
         return out
 
     def shown(self) -> dict:
@@ -335,11 +363,9 @@ class Recall:
         acts = {}
         if self._on():
             k, age = self.window["k"], len(self.window["answers"])
-            row = self.tape[k, age // BIN] * self.hold[k]
-            for s, (start, width) in enumerate(zip(STARTS, SLOTS)):
-                part = row[start:start + width]
-                if part.max() >= self.rule["show"]:
-                    acts[s] = int(part.argmax())
+            acts = acts_of(self.tape[k, age // BIN] * self.hold[k], self.rule["show"])
+        elif self.quirk is not None and self.quirk.on():
+            acts = acts_of(self.quirk.row(), self.rule["show"])
         return {"acts": acts, "wanted": None if self.wanted is None else int(self.wanted[0]),
                 "word": self._on()}
 

@@ -1,7 +1,7 @@
 // The controls around the room: the treat button and the toy box, and the message when the room
 // cannot open. Each function here builds or drives a piece of the page and reports what the player did.
 
-import { TOYBOX, KIND_NAMES, NATURAL, lookFromColour, scaleForNew } from './contract.js';
+import { TOYBOX, KIND_NAMES, TOY_THINGS, toyKind, toyExtent, lookFromColour, scaleForNew } from './contract.js';
 import { kindThumb } from './thumbs.js';
 
 export const $ = id => document.getElementById(id);
@@ -50,12 +50,12 @@ const SWATCHES = [
 const cssOf = c => `hsl(${c.h} ${Math.round(c.s * 100)}% ${Math.round(c.l * 100)}%)`;
 
 /**
- * Fill the toy box. `choice()` gives the toy the player would add: {kind, look, scale, extent}.
+ * Fill the toy box. `choice()` gives the toy the player would add: {kind, thing, add, look, scale, extent}.
  * `onPick(kind, event)` fires on a press of a toy (the start of a drag or a tap).
  */
 export function buildToyBox({ list, swatches, sizes, onPick }) {
   const state = { colour: SWATCHES[0], size: 1, kind: null };
-  const lookOf = kind => lookFromColour({ h: state.colour.h / 360, s: state.colour.s, l: state.colour.l }, kind, NATURAL[kind].map(v => v * state.size));
+  const lookOf = kind => lookFromColour({ h: state.colour.h / 360, s: state.colour.s, l: state.colour.l }, kind, toyExtent(kind).map(v => v * state.size));
   const draw = () => {
     for (const button of list.querySelectorAll('.toy')) button.querySelector('img').src = kindThumb(button.dataset.kind, lookOf(button.dataset.kind), 128);
   };
@@ -85,8 +85,9 @@ export function buildToyBox({ list, swatches, sizes, onPick }) {
   draw();
   return {
     choice(kind) {
-      const extent = NATURAL[kind].map(v => Math.round(v * state.size * 1e4) / 1e4);
-      return { kind, look: lookOf(kind), scale: scaleForNew(kind, state.size), extent };
+      const extent = toyExtent(kind).map(v => Math.round(v * state.size * 1e4) / 1e4);
+      // `kind` names the toy of the toy box; `thing` is the kind of thing it is and `add` what more `add` says of it
+      return { kind, thing: toyKind(kind), add: TOY_THINGS[kind] ? TOY_THINGS[kind].add : null, look: lookOf(kind), scale: scaleForNew(kind, state.size), extent };
     },
     arm(kind) { for (const button of list.querySelectorAll('.toy')) button.classList.toggle('armed', button.dataset.kind === kind); },
     thumb: kind => kindThumb(kind, lookOf(kind), 128),

@@ -36,6 +36,9 @@ pub const HEAD_RATE: f32 = 5.0;
 pub const MOUTH_CONE: f32 = 50.0 * PI / 180.0;
 /// Physics steps between two bites.
 pub const CHEW_STEPS: u32 = 30;
+/// A paw reaches over a thing whose top lies this little above the body's feet: the thing the
+/// body stands on is under it, and no paw reaches down.
+pub const PAW_FOOT: f32 = 0.02;
 /// Landing or strike speed in m/s above which a hit hurts. A hop on level ground lands
 /// at about 2.4 m/s.
 pub const HIT_SPEED: f32 = 2.85;
@@ -85,6 +88,25 @@ pub const MOUSE_SPEED: f32 = 0.6;
 pub const RADIO_PERIOD: f32 = 2.0;
 /// Number of sound patterns a radio cycles through.
 pub const RADIO_PATTERNS: u32 = 8;
+/// A bell carried by the hand rings when the carry turns back after a stroke this fast, in
+/// m/s over the floor. An unhurried carry moves a toy at 0.2 to 0.5 m/s; a shake of the hand
+/// at 3 to 5 turns a second over 5 to 10 cm reaches 1 to 3 m/s.
+pub const SHAKE_SPEED: f32 = 0.8;
+/// The shortest stroke of a shake, in metres: a twitch of the pointer rings nothing.
+pub const SHAKE_REACH: f32 = 0.03;
+/// Speeds of a carry under this, in m/s, neither begin a stroke nor turn it.
+pub const SHAKE_NOISE: f32 = 0.1;
+/// Steps between two `move`s of a bell after which the carry is read as a new one (0.5 s).
+pub const SHAKE_GAP: u64 = 30;
+/// Length of a string, in metres from its end to the surface of the ball, when `add` gives none.
+pub const STRING_LENGTH: f32 = 0.35;
+/// Shortest and longest string, in metres.
+pub const STRING_RANGE: [f32; 2] = [0.1, 0.8];
+/// Height of the middle of a string's end that lies on the floor.
+pub const STRING_REST: f32 = 0.01;
+/// Steps a string holds in the hand with no word from it (2 s). After them the hand lets go:
+/// a page that went away leaves no string in the air.
+pub const SWING_HOLD: u32 = 120;
 
 pub(crate) const BODY_TAG: u128 = 0xffff_ffff;
 /// A thing touches the body when its surface is this near to the body's surface.
@@ -201,6 +223,10 @@ pub struct Thing {
     pub held: bool,
     /// Seconds left for a treat shown at the mouth; 0 for a lasting thing.
     pub shown: f32,
+    /// A ball on a string: the string's end.
+    pub tether: Option<Tether>,
+    /// A bell: how the hand carried it of late.
+    pub(crate) shake: Shake,
     pub(crate) pos: [f32; 3],
     pub(crate) quat: [f32; 4],
     pub(crate) body: Option<RigidBodyHandle>,
@@ -225,6 +251,40 @@ impl Thing {
     }
 }
 
+/// The string of a ball: its end, which the hand holds or which lies on the floor. The end is a
+/// kinematic body with no collider. While the hand holds it, a rope joint from it to the ball's
+/// middle keeps the ball within `length` of it, so the ball hangs and swings. Let go, the end
+/// falls to the floor and lies there; the ball pulls it along when it goes farther than
+/// `length`, and the string never holds the ball back.
+#[derive(Clone, Debug)]
+pub struct Tether {
+    /// The middle of the string's end.
+    pub pos: [f32; 3],
+    /// Metres from the end to the surface of the ball.
+    pub length: f32,
+    /// The hand holds the end.
+    pub held: bool,
+    pub(crate) target: [f32; 3],
+    /// Upward speed of an end that falls, in m/s.
+    pub(crate) fall: f32,
+    /// Steps since the hand last gave a place.
+    pub(crate) quiet: u32,
+    pub(crate) body: RigidBodyHandle,
+    pub(crate) joint: Option<ImpulseJointHandle>,
+}
+
+/// How the hand carried a bell of late: the place and step of the last `move`, and the
+/// stroke under way (its direction over the floor, its fastest speed, its length).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Shake {
+    live: bool,
+    step: u64,
+    at: [f32; 2],
+    way: [f32; 2],
+    peak: f32,
+    reach: f32,
+}
+
 /// What the caller asks for when adding a thing.
 #[derive(Clone, Debug)]
 pub struct AddThing {
@@ -246,6 +306,8 @@ pub struct AddThing {
     pub mass: Option<f32>,
     /// Lamp and radio: switched on.
     pub on: bool,
+    /// A ball: a string of this length in metres, its end on the floor beside the ball.
+    pub string: Option<f32>,
 }
 
 impl AddThing {
@@ -261,7 +323,14 @@ impl AddThing {
             taste: None,
             mass: None,
             on: false,
+            string: None,
         }
+    }
+
+    /// A string of `length` metres (`STRING_LENGTH` is the usual one).
+    pub fn string(mut self, length: f32) -> Self {
+        self.string = Some(length);
+        self
     }
 
     pub fn height(mut self, y: f32) -> Self {
@@ -423,6 +492,8 @@ pub struct World {
     pub(crate) air_steps: u32,
     hop_wait: u32,
     hop_speed: f32,
+    /// The thing the last hop pawed (0 for none), until the body's feet are down again.
+    pawed: u32,
     fall_peak: f32,
     land_quiet: u32,
     pub(crate) carried: Option<u32>,
@@ -543,6 +614,7 @@ impl World {
             air_steps: 0,
             hop_wait: 0,
             hop_speed,
+            pawed: 0,
             fall_peak: 0.0,
             land_quiet: 0,
             carried: None,
@@ -643,6 +715,12 @@ impl World {
 
     pub fn hand(&self) -> Option<&Hand> {
         self.hand.as_ref()
+    }
+
+    /// Bodies and joints in the physics engine. Mochi, each thing out of the mouth, the hand
+    /// and the end of each string have a body; a string in the hand has a joint.
+    pub fn physics_counts(&self) -> (usize, usize) {
+        (self.phys.bodies.len(), self.phys.impulse_joints.len())
     }
 
     pub fn light(&self) -> Option<[f32; 2]> {
@@ -893,6 +971,12 @@ impl World {
             }
         }
         let on = a.on && matches!(a.kind, Kind::Lamp | Kind::Radio);
+        let string = match a.string {
+            Some(_) if a.kind != Kind::Ball => return Err("a string is tied to a ball".into()),
+            Some(l) if !l.is_finite() => return Err("string length is not finite".into()),
+            Some(l) => Some(clamp(l, STRING_RANGE[0], STRING_RANGE[1])),
+            None => None,
+        };
         let id = self.next_id;
         self.next_id += 1;
         let course = if a.yaw.is_finite() { a.yaw } else { 0.0 };
@@ -915,6 +999,8 @@ impl World {
             course,
             held: false,
             shown: 0.0,
+            tether: None,
+            shake: Shake::default(),
             pos: [0.0; 3],
             quat: [0.0, 0.0, 0.0, 1.0],
             body: None,
@@ -924,7 +1010,104 @@ impl World {
         self.things.push(thing);
         let idx = self.things.len() - 1;
         self.make_body(idx, pos, quat_yaw(course), [0.0; 3], [0.0; 3]);
+        if let Some(length) = string {
+            // The end lies on the floor toward the viewer, four fifths of the string away.
+            let [fx, fz] = self.spec.floor;
+            let end = [
+                clamp(pos[0], 0.02, fx - 0.02),
+                STRING_REST,
+                clamp(pos[2] + 0.8 * length, 0.02, fz - 0.02),
+            ];
+            self.make_tether(idx, end, length);
+        }
         Ok(id)
+    }
+
+    /// Gives thing `idx` a string whose end lies at `end`, not held.
+    pub(crate) fn make_tether(&mut self, idx: usize, end: [f32; 3], length: f32) {
+        let rb = RigidBodyBuilder::kinematic_position_based().translation(v3(end));
+        let body = self.phys.insert_body(rb);
+        self.things[idx].tether = Some(Tether {
+            pos: end,
+            length,
+            held: false,
+            target: end,
+            fall: 0.0,
+            quiet: 0,
+            body,
+            joint: None,
+        });
+    }
+
+    /// The rope from a held string's end to the ball's middle, when the ball has a body.
+    fn tie(&mut self, idx: usize) {
+        let t = &self.things[idx];
+        let (Some(ball), Some(tether)) = (t.body, t.tether.as_ref()) else {
+            return;
+        };
+        if !tether.held || tether.joint.is_some() {
+            return;
+        }
+        let reach = tether.length + 0.5 * t.scale[0];
+        let rope = RopeJointBuilder::new(reach).contacts_enabled(false);
+        let end = tether.body;
+        let joint = self.phys.insert_impulse_joint(end, ball, rope);
+        if let Some(tether) = self.things[idx].tether.as_mut() {
+            tether.joint = Some(joint);
+        }
+    }
+
+    /// The hand lets go of a string: the rope goes and the end falls to the floor.
+    fn let_go_string(&mut self, idx: usize) {
+        let Some(tether) = self.things[idx].tether.as_mut() else {
+            return;
+        };
+        tether.held = false;
+        tether.fall = 0.0;
+        tether.quiet = 0;
+        if let Some(joint) = tether.joint.take() {
+            self.phys.remove_impulse_joint(joint);
+        }
+    }
+
+    /// The hand holds a ball's string at `pos`, or with `None` lets go of it. The end follows
+    /// the place given at `HAND_SPEED` at most, inside the room; the ball hangs from it on the
+    /// rope and swings as it moves. A ball in Mochi's mouth cannot be swung: the answer is
+    /// false. A hand that gives no place for `SWING_HOLD` steps lets go.
+    pub fn swing(&mut self, id: u32, pos: Option<[f32; 3]>) -> bool {
+        let Some(idx) = self.index_of(id) else {
+            return false;
+        };
+        if self.things[idx].tether.is_none() {
+            return false;
+        }
+        let Some(p) = pos else {
+            self.let_go_string(idx);
+            return true;
+        };
+        if !(p[0].is_finite() && p[1].is_finite() && p[2].is_finite()) || self.things[idx].held {
+            return false;
+        }
+        let [fx, fz] = self.spec.floor;
+        let target = [
+            clamp(p[0], 0.02, fx - 0.02),
+            clamp(p[1], STRING_REST, self.spec.wall_height - 0.02),
+            clamp(p[2], 0.02, fz - 0.02),
+        ];
+        if let Some(tether) = self.things[idx].tether.as_mut() {
+            tether.target = target;
+            tether.quiet = 0;
+            tether.fall = 0.0;
+            tether.held = true;
+        }
+        self.tie(idx);
+        true
+    }
+
+    /// The end of a ball's string and whether the hand holds it.
+    pub fn string_end(&self, id: u32) -> Option<([f32; 3], bool)> {
+        let t = self.thing(id)?.tether.as_ref()?;
+        Some((t.pos, t.held))
     }
 
     /// Adds a stock thing on the floor and gives its id (0 when the room is full).
@@ -995,6 +1178,9 @@ impl World {
     }
 
     fn drop_body(&mut self, idx: usize) {
+        // A ball that leaves the physics (into the mouth, or out of the room) leaves the hand's
+        // string as well: the hand lets go of it.
+        self.let_go_string(idx);
         let (p, q) = self.pose_of(&self.things[idx]);
         if let Some(h) = self.things[idx].body.take() {
             self.phys.remove_body(h);
@@ -1024,6 +1210,9 @@ impl World {
             self.carried = None;
         }
         self.drop_body(idx);
+        if let Some(tether) = self.things[idx].tether.take() {
+            self.phys.remove_body(tether.body);
+        }
         self.things.remove(idx);
         true
     }
@@ -1052,6 +1241,8 @@ impl World {
         if self.carried == Some(id) {
             self.release(false);
         }
+        // The hand that carries a ball on a string holds the ball and lets go of the string.
+        self.let_go_string(idx);
         let place = self.resting_place(&self.things[idx], pos);
         let Some(h) = self.things[idx].body else {
             return false;
@@ -1060,7 +1251,55 @@ impl World {
         rb.set_translation(v3(place), true);
         rb.set_linvel(Vector::ZERO, true);
         rb.set_angvel(Vector::ZERO, true);
+        if self.things[idx].kind == Kind::Bell {
+            if let Some(speed) = self.shaken(idx, place) {
+                self.bumped(id, HAND_ID, speed);
+            }
+        }
         true
+    }
+
+    /// Reads a shake from the successive `move`s of a bell. The velocity over the floor between
+    /// two moves is measured by the room's steps. A stroke runs while the carry keeps its
+    /// direction; a carry that turns back by more than a right angle ends it. A stroke that
+    /// reached `SHAKE_SPEED` over `SHAKE_REACH` or more gives its fastest speed: the bell rings
+    /// as the hand turns it back. Speeds under `SHAKE_NOISE` are rests and turn nothing, and a
+    /// pause of `SHAKE_GAP` steps begins a new carry.
+    fn shaken(&mut self, idx: usize, place: [f32; 3]) -> Option<f32> {
+        let steps = self.steps;
+        let dt = self.dt;
+        let s = &mut self.things[idx].shake;
+        let at = [place[0], place[2]];
+        if !s.live || steps > s.step + SHAKE_GAP {
+            *s = Shake { live: true, step: steps, at, ..Shake::default() };
+            return None;
+        }
+        let d = [at[0] - s.at[0], at[1] - s.at[1]];
+        if steps == s.step {
+            // Two moves within one step: the later place stands for the step.
+            s.at = at;
+            return None;
+        }
+        let moved = hypot(d[0], d[1]);
+        let speed = moved / ((steps - s.step) as f32 * dt);
+        s.step = steps;
+        s.at = at;
+        if speed < SHAKE_NOISE {
+            return None;
+        }
+        let unit = [d[0] / moved, d[1] / moved];
+        let along = unit[0] * s.way[0] + unit[1] * s.way[1];
+        if s.peak > 0.0 && along < 0.0 {
+            let (peak, reach) = (s.peak, s.reach);
+            s.way = unit;
+            s.peak = speed;
+            s.reach = moved;
+            return (peak >= SHAKE_SPEED && reach >= SHAKE_REACH).then_some(peak);
+        }
+        s.way = unit;
+        s.peak = s.peak.max(speed);
+        s.reach += moved;
+        None
     }
 
     /// The hand takes Mochi off the floor and carries it to `pos`, the place of its middle,
@@ -1119,6 +1358,8 @@ impl World {
         let Some(h) = self.things[idx].body else {
             return false;
         };
+        // A ball on a string flies free of the hand: its string trails behind it.
+        self.let_go_string(idx);
         let speed = sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
         let k = if speed > TOSS_SPEED { TOSS_SPEED / speed } else { 1.0 };
         let rb = &mut self.phys.bodies[h];
@@ -1268,6 +1509,8 @@ impl World {
             course: 0.0,
             held: true,
             shown: TREAT_SHOW,
+            tether: None,
+            shake: Shake::default(),
             pos,
             quat: quat_yaw(dir),
             body: None,
@@ -1415,6 +1658,99 @@ impl World {
         }
     }
 
+    // ----------------------------------------------------------------- paw
+
+    /// Whether a paw moves a thing: a loose kind no heavier than the body.
+    fn kicked(&self, t: &Thing) -> bool {
+        matches!(
+            t.kind,
+            Kind::Ball | Kind::Block | Kind::Bell | Kind::Mouse | Kind::Box | Kind::Ramp | Kind::Other
+        ) && t.mass <= self.spec.mass
+    }
+
+    /// A hop at a thing within reach is a paw. As the hop leaves the floor, the nearest thing in
+    /// front that a paw works or moves takes it: over the floor its middle lies nearer to the
+    /// body's middle than the body's radius plus its footprint's radius plus `reach`, within
+    /// `paw_cone` of the body's heading, and its height overlaps the body's (the thing the body
+    /// stands on lies under it). A radio and a lamp switch, a lever is pressed and a bell rings,
+    /// as a bump of the body works them; a wind-up mouse runs along the heading. A thing that
+    /// `kicked` holds leaves along the heading at `paw_speed` times the smaller of 1 and
+    /// `paw_mass` over its mass, and a ball rolls from the start. The way comes from the
+    /// heading alone. The body's touch of the pawed thing works nothing more until its feet are
+    /// down again (`bumped`), so a hop works a thing once.
+    fn paw(&mut self, heading: f32) {
+        self.pawed = 0;
+        let sp = self.spec;
+        let p = self.phys.bodies[self.body].translation();
+        let (feet, top) = (p.y - sp.radius, p.y + sp.radius);
+        let mut best: Option<(f32, usize)> = None;
+        for (i, t) in self.things.iter().enumerate() {
+            let worked = matches!(t.kind, Kind::Radio | Kind::Lamp | Kind::Lever | Kind::Bell | Kind::Mouse);
+            if t.held || t.shown > 0.0 || !(worked || self.kicked(t)) {
+                continue;
+            }
+            let (Some(rb), Some(co)) = (
+                t.body.and_then(|h| self.phys.bodies.get(h)),
+                t.col.and_then(|c| self.phys.colliders.get(c)),
+            ) else {
+                continue;
+            };
+            let bounds = co.compute_aabb();
+            if bounds.maxs.y < feet + PAW_FOOT || bounds.mins.y > top {
+                continue;
+            }
+            let c = rb.translation();
+            let (dx, dz) = (c.x - p.x, c.z - p.z);
+            let d = hypot(dx, dz);
+            let r = t.form.floor_radius(t.scale);
+            if d >= sp.radius + r + sp.reach {
+                continue;
+            }
+            if d > 0.02 && wrap(heading_of(dx, dz) - heading).abs() > sp.paw_cone {
+                continue;
+            }
+            if best.map(|(near, _)| d - r < near).unwrap_or(true) {
+                best = Some((d - r, i));
+            }
+        }
+        let Some((_, i)) = best else {
+            return;
+        };
+        let (id, kind) = (self.things[i].id, self.things[i].kind);
+        let speed = sp.paw_speed * (sp.paw_mass / self.things[i].mass).min(1.0);
+        if self.kicked(&self.things[i]) {
+            let (dx, dz) = heading_dir(heading);
+            let round = (self.things[i].form == Form::Ball).then(|| 0.5 * self.things[i].scale[0]);
+            if let Some(rb) = self.things[i].body.and_then(|h| self.phys.bodies.get_mut(h)) {
+                let up = rb.linvel().y;
+                rb.set_linvel(Vector::new(dx * speed, up, dz * speed), true);
+                if let Some(r) = round {
+                    // Rolling from the start: the point on the floor stands still.
+                    rb.set_angvel(Vector::new(dz * speed / r, 0.0, -dx * speed / r), true);
+                }
+            }
+        }
+        match kind {
+            Kind::Radio => {
+                self.switch(id, None);
+            }
+            Kind::Lamp | Kind::Lever | Kind::Bell => self.bumped(id, BODY_TAG as u32, speed),
+            Kind::Mouse => {
+                let running = self.things[i].state > 0.5;
+                self.things[i].course = heading;
+                if !running {
+                    let time = self.rng.range(2.5, 4.0);
+                    let t = &mut self.things[i];
+                    t.state = 1.0;
+                    t.timer = time;
+                    self.push(EventKind::Ran, id, time);
+                }
+            }
+            _ => {}
+        }
+        self.pawed = id;
+    }
+
     // ----------------------------------------------------------------- stepping
 
     /// Advances one physics step.
@@ -1428,6 +1764,7 @@ impl World {
         self.control_body(dt);
         self.step_mouth();
         self.step_things(dt);
+        self.step_strings(dt);
         let before = self.phys.bodies[self.body].linvel();
         self.phys.step_with_events(&(), &self.bumps);
         self.after_step(before, dt);
@@ -1460,6 +1797,61 @@ impl World {
             ];
             h.pos = np;
             if let Some(rb) = self.phys.bodies.get_mut(h.body) {
+                rb.set_next_kinematic_translation(v3(np));
+            }
+        }
+    }
+
+    /// The ends of the strings. A held end closes on the place the hand gives as the hand
+    /// does; a free end falls to the floor and is pulled along by its ball.
+    fn step_strings(&mut self, dt: f32) {
+        let g = self.spec.gravity;
+        for i in 0..self.things.len() {
+            let Some(tether) = self.things[i].tether.as_ref() else {
+                continue;
+            };
+            if tether.held && tether.quiet >= SWING_HOLD {
+                self.let_go_string(i);
+            }
+            let ball = self.pose_of(&self.things[i]).0;
+            let reach = self.things[i].tether.as_ref().map(|t| t.length).unwrap_or(0.0)
+                + 0.5 * self.things[i].scale[0];
+            let Some(t) = self.things[i].tether.as_mut() else {
+                continue;
+            };
+            let mut np = t.pos;
+            if t.held {
+                t.quiet += 1;
+                let d = [t.target[0] - np[0], t.target[1] - np[1], t.target[2] - np[2]];
+                let len = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                let k = if len < 5.0e-4 {
+                    1.0
+                } else {
+                    (HAND_GAIN * dt).min(HAND_SPEED * dt / len).min(1.0)
+                };
+                np = [np[0] + d[0] * k, np[1] + d[1] * k, np[2] + d[2] * k];
+            } else {
+                if np[1] > STRING_REST {
+                    t.fall += g * dt;
+                    np[1] += t.fall * dt;
+                }
+                if np[1] <= STRING_REST {
+                    np[1] = STRING_REST;
+                    t.fall = 0.0;
+                }
+                // The ball drags the end over the floor when it goes farther than the string.
+                let dy = ball[1] - np[1];
+                let most = sqrt((reach * reach - dy * dy).max(0.0));
+                let (hx, hz) = (ball[0] - np[0], ball[2] - np[2]);
+                let h = hypot(hx, hz);
+                if h > most && h > 1.0e-6 {
+                    let k = (h - most) / h;
+                    np[0] += hx * k;
+                    np[2] += hz * k;
+                }
+            }
+            t.pos = np;
+            if let Some(rb) = self.phys.bodies.get_mut(t.body) {
                 rb.set_next_kinematic_translation(v3(np));
             }
         }
@@ -1536,7 +1928,8 @@ impl World {
         if self.hop_wait > 0 {
             self.hop_wait -= 1;
         }
-        if self.answers[2] == 1 && self.grounded && !self.lying && self.hop_wait == 0 {
+        let launch = self.answers[2] == 1 && self.grounded && !self.lying && self.hop_wait == 0;
+        if launch {
             nv.y = self.hop_speed;
             self.hop_wait = 12;
             self.push(EventKind::Hopped, 0, self.hop_speed);
@@ -1547,6 +1940,9 @@ impl World {
         let rb = &mut self.phys.bodies[self.body];
         rb.set_linvel(nv, true);
         rb.set_angvel(Vector::new(0.0, w.y + dw, 0.0), true);
+        if launch {
+            self.paw(h);
+        }
     }
 
     fn step_mouth(&mut self) {
@@ -1734,6 +2130,9 @@ impl World {
         }
 
         self.handle_bumps();
+        if self.grounded && self.hop_wait == 0 {
+            self.pawed = 0;
+        }
 
         // Needs. Hunger, tiredness, boredom and loneliness run on the needs' clock;
         // pain and the hand's company run on physics time.
@@ -1811,6 +2210,9 @@ impl World {
             return;
         };
         let by_mochi = other as u128 == BODY_TAG;
+        if by_mochi && id == self.pawed {
+            return; // the hop that pawed it worked it once
+        }
         let by_hand = other == HAND_ID;
         let by_room = other == 0;
         match self.things[i].kind {

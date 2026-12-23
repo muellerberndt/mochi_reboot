@@ -3,14 +3,16 @@
 What stands between the room and the brain of Mochi 2.0 at every moment, as a Rust crate. It
 takes what the room senses, keeps the brain's map of the room, fills the senses the brain is
 given, tells the room where the head turns and what curiosity pays, holds a heard utterance on
-the ear and its own utterance on the voice, keeps a mood, a trust and a memory of heard words,
-and gives the body the brain's six answers. It chooses no action and scripts no behaviour. One
-reflex of the body is born with it: a fright stops the body for a few moments, whatever the
-brain answers. Each Mochi has traits of its own, numbers drawn at its birth that move the rules
-of its mind.
+the ear and its own utterance on the voice, keeps a mood, a trust, a memory of heard words, a
+memory of quirks at kinds of toys and tastes that move with what a toy brought, and gives the
+body the brain's six answers. It chooses no action and scripts no behaviour. Two reflexes are
+born with it: a fright stops the body for a few moments, whatever the brain answers, and
+something sudden takes the head and the eyes (the gene `orient`). Each Mochi has traits of its
+own, numbers drawn at its birth that move the rules of its mind.
 
 The crate is a port of the Python reference `../nursery/mind.py` with `contract.py`,
-`repertoire.py` and `recall.py`, on version 3 of the contract `../spec/interface.json`.
+`repertoire.py`, `recall.py` and `quirk.py`, on version 3 of the contract
+`../spec/interface.json`.
 Recorded lives of the reference are replayed through the crate and every value it makes is
 compared (see [Checks](#checks)). `tests/fixtures/index.json` names each file of the reference
 the record was made on by its digest.
@@ -31,7 +33,8 @@ exercised from end to end. A pet needs a brain behind the trait.
 | `src/coding.rs` | The codes of the senses: `wrap`, `around`, `along`, `near`, `bells`, `body_tuned`, `rays_tuned`, the tuned cells of a look, `adapted`, `keyed`, `sounded`, the ear's code, a made-up sound |
 | `src/repertoire.rs` | The repertoire: the heard sounds taken up as words, and the likeness of two utterances |
 | `src/recall.rs` | The memory of heard words: what was paid after a word, and what a word names |
-| `src/mind.rs` | The moment: `sense`, `decide`, `hear`, `scold`, `move_room`, the genes, the heart, the start at a fright, the ear, the voice, the curiosity pay, the rests of a sleep |
+| `src/quirk.rs` | The memory of quirks: what was paid at a kind of toy, shown through the sense `recall` where no word is on the ear |
+| `src/mind.rs` | The moment: `sense`, `decide`, `hear`, `scold`, `knock`, `move_room`, the genes, the heart, the start at a fright, the orienting reflex, the search of the eyes, the liking and the fancy, the ear, the voice, the curiosity pay, the rests of a sleep |
 | `src/traits.rs` | What a Mochi is born with: the traits of the standard Mochi and the draw of a seed's traits |
 | `src/brain.rs` | `BrainPort`: the calls the mind makes on the brain |
 | `src/chance.rs` | `Chance`: where a rule draws a number, and the seeded generator of the shipped mind |
@@ -50,23 +53,32 @@ exercised from end to end. A pet needs a brain behind the trait.
 
 1. the eye's reports go to the brain's map, each look on tuned cells;
 2. the map's things, read in the body's frame, fill the sense `ring`;
-3. the brain's focus fills `eyes` and `gaze` and gives the bearing the head turns to;
-4. the pay is the room's (meal, treat, stroke, sleep, hit), the curiosity pay, and a fright:
+3. something sudden takes the head for some moments: a room event of a thing the eyes saw, an
+   utterance on the ear (toward the hand) or a knock of the player's hand on the floor
+   (`Mind::knock`), each wearing off as it comes again;
+4. the eyes rest on the thing nearest what took the head, else on the nearest known thing of a
+   kind a word or a fancy wants, else on the brain's focus; that thing fills `eyes` and `gaze`
+   and gives the bearing the head turns to;
+5. the pay is the room's (meal, treat, stroke, sleep, hit), the curiosity pay, and a fright:
    where the hand comes at the body fast, where it lifts a Mochi that trusts it little, or
    where a sharp sound reached the mind since its last moment;
-5. a fright stops the body for some moments, this one among them, and binds a stop to a word
+6. a fright stops the body for some moments, this one among them, and binds a stop to a word
    heard a short while before it. The mood and the trust move with what the moment brought,
    and fill the sense `heart`;
-6. the memory of heard words fills the sense `recall`;
-7. the brain lives the moment (with the pay of the last act, and as a rest at the moments of
+7. a treat, a moment of its own delight and a fright move the taste for the toy the eyes rest
+   on and bind a quirk to its kind where no word is on the ear; every taste moves back toward
+   the born one; a bored Mochi comes to want the toy it likes best;
+8. the memory of heard words fills the sense `recall`, and where no word is on the ear, the
+   quirk of the toy the eyes rest on;
+9. the brain lives the moment (with the pay of the last act, and as a rest at the moments of
    a sleep that the genes make one) and answers its six slots. The pay it learns from is the
    moment's whole pay, or with the gene `taught_by` at `Player` what its player did to it
    alone: the treat, the stroke, the fright and the hit;
-8. while a fright stops the body, three of the six answers are replaced: the drive stays,
+10. while a fright stops the body, three of the six answers are replaced: the drive stays,
    the body does not hop and the mouth lets go. `Mind::own` keeps the brain's own answers;
-9. a spoken answer begins an utterance, the ear's utterance ages by one moment, the memory of
-   words takes the answers the body was given, and the view of the moment is kept for the
-   page.
+11. a spoken answer begins an utterance, the ear's utterance ages by one moment, the memories
+   of words and of quirks take the answers the body was given, and the view of the moment is
+   kept for the page.
 
 The caller tells the room three things after a moment: the six answers, the head's bearing
 (`Mind::head_to`) and the curiosity pay (`Mind::curiosity_pay`). `Mind::hear` takes an
@@ -76,12 +88,19 @@ sound, and an utterance that is one is told by both calls, the word first. `Mind
 empties the map for another room.
 
 `Genes` holds the reference's genes, which a caller gives by name (`Genes::given` reads them
-from JSON, `Mind::set_genes` gives them to a mind): the switches `ring`, `repertoire`, `heart`
-and `recall`; the counts of moments `ear_hold`, `ear_echo`, `voice_hold`, `voice_gap`,
+from JSON, `Mind::set_genes` gives them to a mind): the switches `ring`, `repertoire`, `heart`,
+`recall`, `quirks`, `liking`, `fancy`, `search` and `orient`; the counts of moments `ear_hold`, `ear_echo`, `voice_hold`, `voice_gap`,
 `rest_every` and `startle`; the numbers `curiosity`, `curiosity_cap`, `curiosity_relief`,
-`ear_gain`, `word_heat`, `rouse`, `recite`, `near` and `ahead`; `consolidation`, a number or
+`ear_gain`, `word_heat`, `lie_heat`, `sleep_calm`, `rouse`, `recite`, `near` and `ahead`; `consolidation`, a number or
 none for the brain's own; and `taught_by`, `all` or `player`. `Genes::born` gives the genes a
-mind is born with. A name that is no gene is refused, as the reference refuses it.
+mind is born with. A name that is no gene is refused, as the reference refuses it. `lie_heat`
+(the contract's `mind.posture`, 0.3) is the factor on the lie slot's temperature where the
+brain draws its answers: the mind gives it to the brain at its making and with new genes
+(`Brain::set_slot_heat`, the core's `slot_heat` of `live`). `sleep_calm` (the contract's
+`mind.sleep.calm`, 1.0) is the arousal threshold the brain lives at while the body lies: the
+mind sets it when the body lies down and gives the brain its own threshold back when it is up
+and in `calm`, before a save (`Brain::threshold`, `Brain::set_threshold`, the core's `status`
+and `retune` of `arousal_threshold`). At 0 the brain keeps its own threshold.
 
 The mind acts in the reference's mode `alone`: the brain's own answers move the body. The
 reference's modes `led` and `free` (a mother's answers move the body and the brain learns
@@ -124,11 +143,17 @@ them, else the reference's own):
 | The memory of heard words: a tape of `bins` stretches of `bin` moments a trace; a treat within `pay_window` moments of a word binds the trick of the window, a window that begins `before` moments ahead of the word where the word showed no tape and no marked act followed it; the hold gains `gain` of the gap, a later window moves the tape by `rate`, a tape followed and not paid keeps `fade` of its hold over a floor of `floor_per_paid` a paid window, at most `floor_most`; a slot is shown at `show` or more | 6, 4, 36, 16, 0.6, 0.3, 0.85, 0.05, 0.6, 0.5 |
 | A stop: a fright within `pay_window` moments of a word, in a window that neither a treat nor a fright paid, binds the tape of a body at rest (drive stay, turn none, no hop, mouth hold, quiet, up) to the word. The tape of a word that shows no act is emptied first; an empty stretch takes the rest as it is, and a stretch that holds a trick moves toward it by `rate`. The hold and the count of paid windows move as at a treat, the word's tally of kinds is emptied and it wants no kind. A word that names a kind takes no stop, and the gene `recall` off leaves a fright with none. A shouted word is a word and a fright in one: it holds a stop from its first shout on | |
 | What a word names: the kind the hand showed at the hearing or within `name_before` moments before it (the thing the eyes rest on with the hand in view within `show_range` of it, or the thing nearest the hand within `show_range` where the eyes rest on the hand); the tally of the kind moves toward 1 by `name_rate`, the others toward 0; at `name_show` or more the word wants the kind for `want` moments or until a thing of it lies within `arrive` | 12, 0.35 m, 0.3, 0.6, 80, 0.3 m |
-| The sense `recall`: nothing recalled, how well the word is known (depth over depth plus `familiar`) on 3 fields, the tape's stretch times its hold on the 15 answers, the wanted kind on 16 | 35 values, 3.0 |
+| The sense `recall`: nothing recalled, how well the word is known (depth over depth plus `familiar`) on 3 fields, the tape's stretch times its hold on the 15 answers, the wanted kind on 16. Where no word is on the ear and a quirk shows, the quirk's stretch in place of the tape's | 35 values, 3.0 |
+| The search of the eyes (`search`): while a kind is wanted and a thing of it is known, the eyes rest on the nearest known thing of it ahead of the brain's focus; the gaze's held cell is 1 | on |
+| A quirk: a treat with no word on the ear, while the eyes rest on a toy within `range` or rested on one within `name_before` moments, binds the trick of the last `before` moments to its kind with the gain, the rate and the tape of the memory of words; a moment of its own delight (a curiosity pay of `delight` or more) binds with `own_gain`, once in `again` moments; a fright with no word binds a stop. A quirk shows for 6 stretches when the eyes come to rest on a toy of its kind within `range`, `again` moments or more after the last began; a treat or a delight in its window pays it, and one followed and not paid fades as a word does. The kinds are the toys and the hand | 1.0 m, 150, 0.35, 0.15 |
+| The liking: a treat for a toy moves the taste for its kind toward `most` by `treat` of the gap, a delight there by `delight`, a fright toward `least` by `fright`; at every moment each taste moves back toward the born one by `back` of the gap | 0.08, 0.02, 0.15, 0.25, 3.0, 2e-05 |
+| The fancy: with boredom at `bored` or more, awake, nothing in the mouth, no word on the ear and nothing wanted, `every` moments or more after the last: the kind of the highest taste, `least` or more, among the kinds of toys it knows a thing of and none within `arrive`, is wanted as a named kind is; of two kinds of one taste the earlier in the table | 0.6, 300, 1.0 |
+| The orienting reflex (`orient`): a room event of `events` from a thing the eyes saw turns the head to where they saw it last, an utterance to the nearest hand the map holds, a knock to its place; a sound within `own` of the body turns nothing. A source's habit grows by 1 at each turn and keeps `fade` of itself a moment; a source orients where 1 / (1 + habit) is `least` or more. For `hold` moments the head turns to it and the eyes rest on the thing nearest it within `near`. The brain's focus turning to a thing of its map is named too (`BrainPort::focus_turned`) and turns nothing | rang, pressed, switched, sound, ran; 8, 0.35 m, 0.97, 0.34 |
 
 Learned: everything the brain holds (its map, its focus, its answers, its records of bound
 moments), and in the mind the repertoire's traces, their depth and which of them are words, the
-tape, the hold and the names of every heard word, and the mood and the trust as they stand.
+tape, the hold and the names of every heard word, the tape, the hold and the paid windows of
+every quirk, the tastes, and the mood and the trust as they stand.
 
 **The likeness of two utterances is one function.** `repertoire::key` gives the key of a code
 (the contract's `keyed`) and `repertoire::likeness` the cosine of a trace's key and a heard
@@ -149,7 +174,7 @@ for this Mochi:
 | `jumpy` | 0.7 and 1.4 | the speed of a hand that frightens it is `speed` over this, and its start lasts `startle` times this |
 | `sunny` | -0.08 and 0.08 | added to the ease its mood follows |
 | `keen` | 0.5 and 3.0 | times the chance that a heard sound becomes a word of its own |
-| `taste` | 0.5 and 1.8 | one number for each of the ten kinds of toy: times the curiosity a thing of that kind gives. A thing of another kind gives its whole curiosity |
+| `taste` | 0.5 and 1.8 | one number for each of the ten kinds of toy: times the curiosity a thing of that kind gives. A thing of another kind gives its whole curiosity. The taste a Mochi is born with moves through its life (the liking) and is what a bored Mochi goes for (the fancy) |
 
 `Traits::standard()` has every factor at 1 and `sunny` at 0: the Mochi the nursery schools, and
 the traits of `Mind::new`. `Mind::with_traits` takes the traits of another Mochi, and the mind
@@ -262,8 +287,9 @@ them:
 null), `believed` (a list of `{kind, place, look, seen, age}`), `surprise` (the moment's and
 the usual one), `pay` (the six parts, `fright` at a moment that held one, and `total`),
 `answers` (the six the body was given: the stopped ones while a fright stops it), `mood`,
-`trust`, `fright` (whether the moment held one), `recall`, `shown`, `resting`, at the moment an
-utterance begins `said` (`{code, what}`), and in some views `born`. Beside them it holds what
+`trust`, `fright` (whether the moment held one), `recall`, `quirk`, `shown`, `fancied`,
+`orient`, `resting`, at the moment an utterance begins `said` (`{code, what}`), and in some
+views `born` and `likes`. Beside them it holds what
 the reference's bridge gives the page: `at` and `heading` (the pose the mind read), `attended`
 (the kind of the thing the eyes rest on) and `mode`.
 
@@ -278,11 +304,18 @@ the reference's bridge gives the page: `at` and `heading` (the pose the mind rea
 - `recall` holds `acts` (the answer the tape shows, by the slot's number), `wanted` (the kind
   the word on the ear wants, or null), `word` (whether a word's tape is on) and `event`
   (`bound`, `stopped`, `faded` or `named` at the moment the memory did so, else null).
+- `quirk` is null with the gene `quirks` or `recall` off, else `kind` (the kind of toy whose
+  quirk shows, or null), `event` (`bound`, `own`, `stopped` or `faded` at the moment the
+  memory of quirks did so, else null) and `at` (the kind it did it to, with an event).
 - `shown` is the kind the hand shows at this moment, or null.
+- `fancied` is the kind its liking made it want at this moment, or null.
+- `orient` names what took the head at this moment: a room event's name, `word`, `knock` or
+  `new`, else null.
 - `born` tells what the Mochi was born with, as the bridge tells it: the six traits by their
   names and `taste` as a number by the name of each kind of toy, none of them rounded. It is
   in the view of the first moment after a mind is made or loaded and of every 50th after it
-  (`abi::BORN_EVERY`). The module has no other call for the traits.
+  (`abi::BORN_EVERY`). The module has no other call for the traits. `likes` is told with it:
+  the taste for each kind of toy as it stands, by the kind's name, at 4 decimals.
 - `recalled` and `leader` are left out: the reference mind gives no such reading, and the
   bridge's `leader` tells of a mother, which this mind has none of.
 
@@ -291,7 +324,7 @@ the reference's bridge gives the page: `at` and `heading` (the pose the mind rea
 A mind is a handle from `mind_new`, `mind_born` or `mind_load`, given back with `mind_drop`.
 Bytes go in and out through buffers of the module: `mind_buffer(len)` gives `len` bytes to
 write into, `mind_buffer_len` tells the length of a buffer the module gave, `mind_release`
-frees either. The module exports 15 calls.
+frees either. The module exports 16 calls.
 
 | Call | What it does |
 | --- | --- |
@@ -303,6 +336,7 @@ frees either. The module exports 15 calls.
 | `mind_hear(mind, code: *f32, count)` | An utterance's 208 values as the ear gives them |
 | `mind_scold(mind)` | A sharp sound, as a shout is: a fright with no hand in it at the next moment, `every` moments or more after the last fright. An utterance that is a sharp sound is told with `mind_hear` and then with this |
 | `mind_genes(mind, text: *u8, len) -> 1 or 0` | Sets genes from JSON, an object of gene names and values (`{"startle": 0, "taught_by": "player", "consolidation": null}`); 0 with no gene changed where the text cannot be read, names no gene, gives a value of another kind, or the brain refuses its consolidation |
+| `mind_knock(mind, x: f32, z: f32)` | The player's hand knocks on the floor at `x`, `z` of the room: something sudden for the orienting reflex at the next moment |
 | `mind_move(mind)` | Another room: the map is emptied and keeps what it learned, and the next moment is the first on the new room's clock |
 | `mind_moment(mind, senses: *f32, count, seen: *f32, things, lit: *u8, bytes, events: *f32, events_count)` | One moment on the room's four buffers |
 | `mind_answer(mind, out: *f32, cap) -> written` | The six answers, the bearing the head turns to, the curiosity pay: 8 floats, none before the first moment |
@@ -316,18 +350,25 @@ A save is a run of named sections after a short head: `seed`, `traits` (the six 
 the taste), `call`, `chance`, `repertoire` (each trace's code, depth and whether it is a word),
 `keys` (each trace's key), `heart` (the mood and the trust), `fright` (the moments since the
 last fright, the moments the body is stopped for, and whether a sharp sound waits for the next
-moment), `recall` (each trace's tape, hold, paid windows and names) and `brain`. A reader
+moment), `recall` (each trace's tape, hold, paid windows and names), `quirks` (each kind's
+tape, hold and paid windows, then the moments since a quirk began to show and since its own
+delight bound one), `likes` (the tastes as they stand), `fancy` (the moments since the last
+fancy) and `brain`. A reader
 takes the sections it knows and passes over the others, and a section a save lacks is made as
 for a mind born from the save's seed: a later mind adds a section and reads an earlier save.
-The head names the save's version: 2 for a save with the sections `traits` and `fright`, 1 for
-one with neither, and both are read.
+The head names the save's version: 3 for a save with the sections `quirks`, `likes` and
+`fancy`, 2 for one with `traits` and `fright` and none of those, 1 for one with neither, and
+each is read. A save with no `quirks` holds no quirk, one with no `likes` has the tastes its
+traits give, and one with no `fancy` is `every` moments from its last fancy.
 
 A loaded mind has the traits its save holds and draws none. A save with no `traits` is read as
 the standard Mochi, every factor at 1, and one with no `fright` as a mind made around its
 brain: its body free, no sharp sound waiting. Genes are no part of a save: a loaded mind has
 the genes a mind is born with, and a caller sets others with `mind_genes`. What lasts a few
 moments apart from a fright is no part of a save either: the utterance on the ear, a word's
-open window, what the hand showed, the count of moments asleep. The reference keeps no save
+open window, a quirk that shows, what the hand showed, the toy the eyes last rested on, whether
+a wanted kind drew them, the kind fancied at the last moment, what holds the head and the
+habits of sudden things, the count of moments asleep. The reference keeps no save
 of the mind's own state, so the layout of the sections is the crate's.
 
 ## Checks
@@ -343,33 +384,37 @@ node check/wasm_smoke.mjs target/wasm32-unknown-unknown/release/mochi_mind.wasm
 ```
 
 A module built so names the folder its dependencies were read from, in the messages of their
-panics. A module for the page is built with that folder's path mapped away:
+panics. A module for the page is built with those paths mapped away, the home folder and the
+repository's own root (the last mapping that matches a path is the one taken):
 
 ```sh
-RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --target wasm32-unknown-unknown
+RUSTFLAGS="--remap-path-prefix=$HOME=~ --remap-path-prefix=$(cd .. && pwd)=mochi_reboot" \
+  cargo build --release --target wasm32-unknown-unknown
 ```
 
 | Test | What it holds |
 | --- | --- |
 | `tests/coding.rs` | Each coding function against the reference's values on recorded arguments; the repertoire on three scripts of hearings, questions and draws; the born traits: the order of the table, the generator's states and numbers, the traits of ten seeds, and traits given by name |
+| `tests/quirk.rs` | The twelve lines of `nursery/quirk_check.py`, the acceptance check of the memory of quirks, each with what the reference printed and what the memory holds after every stretch of moments, treat, delight, fright, showing and reading of a tape |
 | `tests/recall.rs` | The nineteen lines of `nursery/recall_check.py`, the acceptance check of the memory of words, each with what the reference printed and what the memory holds after every hearing, treat, fright and silence; windows by stretch and the trick a treat binds; three scripts of hearings, moments, treats and frights |
-| `tests/replay.rs` | Six recorded lives of the reference mind, replayed moment by moment: every row of the senses within 1e-9, everything discrete exactly, and the pay, the mood and the trust as the same numbers to the last digit |
-| `tests/room.rs` | The adapter on the physical room: the layout, the mirror, the map cells, a thing ahead, to the left and to the right in the ring and the gaze, the head, a turn and a step, the two readings, the clock, the events, the view with and without `born` |
-| `tests/abi.rs` | Every call of the C ABI on the placeholder with the room's buffers: a sharp sound and the start, the genes, a change of room, what a Mochi is born with and when the view tells it, what a save keeps and how a save of each version loads, the rest and the consolidation, and the trust under traits that give a share of more than the whole |
+| `tests/replay.rs` | Eight recorded lives of the reference mind, replayed moment by moment: every row of the senses within 1e-9, everything discrete exactly, and the pay, the mood, the trust and the tastes as the same numbers to the last digit |
+| `tests/room.rs` | The adapter on the physical room: the layout, the mirror, the map cells, a thing ahead, to the left and to the right in the ring and the gaze, the head, a turn and a step, the two readings, the clock, the events and those the orienting reflex reads, the view with and without `born`, the brain's arousal threshold while the body lies (`sleep_calm`), up and before a save |
+| `tests/abi.rs` | Every call of the C ABI on the placeholder with the room's buffers: a sharp sound and the start, the genes, a change of room, what a Mochi is born with and when the view tells it, what a save keeps (the quirks, the likes and the fancy among it) and how a save of each version loads, the rest and the consolidation, and the trust under traits that give a share of more than the whole |
 
-The five files hold 38 tests.
+The five files hold 39 tests.
 
 **The record.** `check/record.py` runs the reference in the flat room and writes
 `tests/fixtures/`:
 
 ```sh
-python mind/check/record.py                      # all eight parts, under a minute
+python mind/check/record.py                      # every part, a few minutes
 python mind/check/record.py --only led           # one part
 python mind/check/record.py --check              # tells whether the record is of this reference
 python mind/check/record.py --root <tree>        # the reference of another tree
 ```
 
-The parts are `coding`, `recall`, `led`, `alone`, `bare`, `made`, `made_plain` and `born`. The
+The parts are `coding`, `recall`, `quirk`, `led`, `alone`, `bare`, `made`, `made_plain`,
+`born`, `toys` and `sudden`. The
 recorder needs a Python that holds the library the nursery composes its brains on
 (`cadence-net` 1.0.0rc1 and NumPy). The checks read the record from `tests/fixtures/`, or from
 the folder the environment variable `MOCHI_MIND_RECORD` names.
@@ -377,13 +422,16 @@ the folder the environment variable `MOCHI_MIND_RECORD` names.
 | Part | What was recorded |
 | --- | --- |
 | `coding.json.z` | Arguments and values of the coding functions, the ear's code, a made-up sound, the key of a code, Python's sum, the repertoire's three scripts, and the born traits: the order of their table, the generator on six pairs of a seed and a stream, the traits of ten seeds |
-| `recall.json.z` | The nineteen lines of `nursery/recall_check.py` with the takes they hear and the memory after each step; windows of answers with their stretches and tricks; a script by chance of 320 steps and two scripts by rule (a trace that goes under an open window; the bounds of the rules), with frights among their steps |
+| `recall.json.z` | The nineteen lines of `nursery/recall_check.py` with the takes they hear and the memory after each step; windows of answers with their stretches and tricks; a script by chance of 360 steps and two scripts by rule (a trace that goes under an open window; the bounds of the rules), with frights among their steps |
+| `quirk.json.z` | The twelve lines of `nursery/quirk_check.py` with the take they hear, what each line gave and the memories after every step |
 | `led.life` | 300 moments: a small brain on the tuned coding, the mother leading, a keeper whose hand visits, names and asks, three rooms, a sleep with no rest, and six sharp sounds: the start comes over the mother's answers. A word is shouted, which binds a stop to it, and said calmly later, when the sense shows a body at rest |
 | `alone.life` | 120 moments: a small brain on the plain coding acting alone, with a word's heat, the rouse, another ear gain and other chances, a start of three moments, sharp sounds, a `rest_every` of 7 that the consolidation of 0 leaves with no rest, and moments after which the room ran two and three of its own |
 | `bare.life` | 40 moments: the tuned coding with the genes `ring`, `heart` and `recall` off: a fright stops the body all the same, and binds no stop |
-| `made.life` | 110 moments: a made-up brain on the tuned coding, in a room of the other hand and then in one of this hand, with a hand that moves by rule and the gene `taught_by` at `Player`. After the hand's script: sharp sounds on each side of the bound of a fright, a shouted word, frights in the windows of words that hold a trick and a stop, a toy held until a fright opens the mouth, and a sleep. The one life with the gene `consolidation` at none: the brain's own 1.5 stays, and one moment in three of the sleep is a rest |
+| `made.life` | 110 moments: a made-up brain on the tuned coding, in a room of the other hand and then in one of this hand, with a hand that moves by rule, the gene `taught_by` at `Player` and the gene `search` off. After the hand's script: sharp sounds on each side of the bound of a fright, a shouted word, frights in the windows of words that hold a trick and a stop, a toy held until a fright opens the mouth, and a sleep. The one life with the gene `consolidation` at none: the brain's own 1.5 stays, and one moment in three of the sleep is a rest |
 | `made_plain.life` | 24 moments: the made-up brain on the plain coding, with no arousal and no surprise, an act that awaits its outcome at the start, the gene `repertoire` off and the gene `startle` at 0, composed without the senses `heart` and `recall` |
 | `born.life` | 70 moments: the made-up brain on the tuned coding and a mind with the traits of the life's seed. The hand's script, then a hand that nears the body at a speed between the bound of a fright for the standard Mochi and the bound for this one, then a faster one. Each trait moves a number of the life |
+| `toys.life` | 300 moments: the made-up brain on the plain coding with a map of what the eye reports, three toys laid behind the body, a ball at the mouth, a keeper who treats. A treat with no word binds a quirk, two delights make one, a fright binds a stop, a quirk shows and one fades; a wanted kind draws the eyes from the focus; a treat, a delight and a fright move a taste, and every taste is pulled back; a fancy fires on a tie of two kinds, and none where the body is calm, holds a toy, hears a word or has the best kind within reach |
+| `sudden.life` | 120 moments: the made-up brain on the plain coding with the gene `orient`: a bell rung where the eyes saw it and at the body, four knocks on the floor one a moment, words with the keeper's hand about, and a focus that turns to what is new |
 
 A life holds, for every moment, what the mind takes from outside (the room's sensed fields at
 the precision of 32-bit floats, the heard codes, the sharp sounds, each answer of a call on the
@@ -397,7 +445,10 @@ rest, each sense's row, the answers the body is given beside those the brain gav
 brain was given, what was said and its code, the mood, the trust, the wait after a fright and
 the moments the body is stopped for, what the hand showed, the memory of words (its window,
 what it wants, the moments it keeps, every tape, hold and name, and what it did at the
-moment), the view, and the state of the ear, the voice and the repertoire. The rows of the
+moment), the memory of quirks (the quirk that shows, its window, its counts, every tape, hold
+and paid window, and what it did), the toy the eyes last rested on, the tastes, the fancy,
+what took the head and what holds it, the view, and the state of the ear, the voice and the
+repertoire. The rows of the
 senses the mind makes are recorded in full at one moment in eight (one in sixteen in the led
 life) and at every rest; a weighted sum of each row is recorded at every moment.
 

@@ -34,12 +34,18 @@
 //! moments ahead of the word. A word that shows its tape is paid for what was done since it was
 //! heard.
 //!
+//! The memory of quirks (`quirk`) keeps the same for the kinds of toys and for the hand, and
+//! shows through this sense where no word is on the ear. The rules of a tape (how a window
+//! binds, which acts a stretch shows, whether a window followed a tape, how a hold fades) are
+//! the functions `bind`, `acts_of`, `kept_to` and `faded`, which both memories call.
+//!
 //! Nothing here chooses an action. The sense is a fixed read of the memory, and what a Mochi
 //! does with it is learned. A born structure with the constants of the contract
 //! (`mind.recall`); learned: every tape, hold and name. The reference is `nursery/recall.py`.
 
 use crate::coding::along;
 use crate::mind::Event;
+use crate::quirk::Quirks;
 use crate::repertoire::Follow;
 use crate::spec::{spec, RecallRules, SLOTS};
 use std::sync::OnceLock;
@@ -147,7 +153,7 @@ pub struct Row {
     pub answers: Answers,
     pub marks: Answers,
     /// The number of the moment, by which a row held in two places is one row.
-    stamp: u64,
+    pub(crate) stamp: u64,
 }
 
 impl Row {
@@ -156,7 +162,7 @@ impl Row {
         Row { answers, marks, stamp: 0 }
     }
 
-    fn marked(&self) -> bool {
+    pub(crate) fn marked(&self) -> bool {
         self.marks.iter().any(|mark| *mark >= 0)
     }
 }
@@ -294,6 +300,85 @@ pub fn trick(lived: &[Row]) -> Vec<Answers> {
     stretches(&done[done.len().saturating_sub(lay.span)..])
 }
 
+/// A paid window moves a tape (stretches of the answers of every slot side by side, changed in
+/// place) by the window's answers by stretch (`done`). A stretch the tape holds nothing of
+/// takes the window's answers as they were, another moves toward them by `rate`, and a stretch
+/// past the end of the window's trick loses `rate` of what it holds.
+pub fn bind(tape: &mut [f64], done: &[Answers], rate: f64) {
+    let lay = layout();
+    for (b, done) in done.iter().enumerate().take(lay.bins) {
+        let held = &mut tape[b * lay.answers..(b + 1) * lay.answers];
+        if done[0] < 0 {
+            // past the end of this trick: the tape holds less of it
+            for v in held.iter_mut() {
+                *v -= rate * *v;
+            }
+            continue;
+        }
+        let mut row = vec![0.0; lay.answers];
+        for s in 0..SLOTS {
+            row[lay.starts[s] + done[s] as usize] = 1.0;
+        }
+        if held.iter().any(|v| *v != 0.0) {
+            for (v, given) in held.iter_mut().zip(&row) {
+                *v += rate * (given - *v);
+            }
+        } else {
+            held.copy_from_slice(&row);
+        }
+    }
+}
+
+/// The answer of each slot a stretch of a tape shows: the stretch times `hold`, a slot shown
+/// where its most is `show` or more.
+pub fn acts_of(stretch: &[f64], hold: f64, show: f64) -> [Option<i64>; SLOTS] {
+    let lay = layout();
+    let mut acts = [None; SLOTS];
+    for (s, act) in acts.iter_mut().enumerate() {
+        let (most, shown) = most_of(&stretch[lay.starts[s]..lay.starts[s] + lay.widths[s]], hold);
+        if most >= show {
+            *act = Some(shown as i64);
+        }
+    }
+    acts
+}
+
+/// The share of a shown tape's acts (the tape times `hold`) that the answers of a window gave,
+/// None where the tape showed none in the stretches lived. The acts of a tape are its answers
+/// that are no rest (a hop, a take, a turn); a tape of rest alone counts every answer.
+pub fn kept_to(answers: &[Answers], tape: &[f64], hold: f64, show: f64) -> Option<f64> {
+    let lay = layout();
+    let done = stretches(answers);
+    let (mut acts, mut every) = (Vec::new(), Vec::new());
+    for (b, done) in done.iter().enumerate() {
+        if done[0] < 0 {
+            break;
+        }
+        let stretch = &tape[b * lay.answers..(b + 1) * lay.answers];
+        for (s, act) in acts_of(stretch, hold, show).iter().enumerate() {
+            if let Some(shown) = act {
+                let same = *shown == done[s];
+                every.push(same);
+                if *shown != lay.resting[s] {
+                    acts.push(same);
+                }
+            }
+        }
+    }
+    let counted = if acts.is_empty() { every } else { acts };
+    if counted.is_empty() {
+        return None;
+    }
+    Some(counted.iter().filter(|same| **same).count() as f64 / counted.len() as f64)
+}
+
+/// The hold of a tape that was followed with nothing after it: `fade` times itself, and never
+/// under `floor_per_paid` times its paid windows, at most `floor_most`.
+pub fn faded(hold: f64, paid: i64, rule: &RecallRules) -> f64 {
+    let floor = rule.floor_most.min(rule.floor_per_paid * paid as f64);
+    floor.min(hold).max(hold * rule.fade)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recall {
     pub rule: RecallRules,
@@ -313,6 +398,10 @@ pub struct Recall {
     pub wanted: Option<Wanted>,
     /// What the last call did.
     pub event: Option<Did>,
+    /// The memory of quirks, which shows through this sense where no word is on the ear, and
+    /// whether it is on (the genes `quirks` and `recall`).
+    pub quirk: Quirks,
+    pub quirk_on: bool,
     stamp: u64,
 }
 
@@ -351,6 +440,8 @@ impl Recall {
             past: Vec::new(),
             wanted: None,
             event: None,
+            quirk: Quirks::new(),
+            quirk_on: false,
             stamp: 0,
         };
         for _ in 0..traces {
@@ -451,6 +542,8 @@ impl Recall {
                     }
                 }
             }
+            // and the window of the quirk that shows
+            self.quirk.marked(last);
         }
     }
 
@@ -459,7 +552,6 @@ impl Recall {
     /// word showed no tape and no marked act followed it. A word that names a kind takes no
     /// acts.
     pub fn treat(&mut self) {
-        let lay = layout();
         let Some(window) = &self.window else {
             return;
         };
@@ -479,28 +571,7 @@ impl Recall {
             // what it held has faded: the window is taken as it was
             self.tape[k].iter_mut().for_each(|v| *v = 0.0);
         }
-        let rate = self.rule.rate;
-        for (b, done) in done.iter().enumerate() {
-            let held = &mut self.tape[k][b * lay.answers..(b + 1) * lay.answers];
-            if done[0] < 0 {
-                // past the end of this trick: the tape holds less of it
-                for v in held.iter_mut() {
-                    *v -= rate * *v;
-                }
-                continue;
-            }
-            let mut row = vec![0.0; lay.answers];
-            for s in 0..SLOTS {
-                row[lay.starts[s] + done[s] as usize] = 1.0;
-            }
-            if held.iter().any(|v| *v != 0.0) {
-                for (v, given) in held.iter_mut().zip(&row) {
-                    *v += rate * (given - *v);
-                }
-            } else {
-                held.copy_from_slice(&row);
-            }
-        }
+        bind(&mut self.tape[k], &done, self.rule.rate);
         self.hold[k] += self.rule.gain * (1.0 - self.hold[k]);
         self.paid[k] += 1;
         self.name[k].iter_mut().for_each(|v| *v = 0.0);
@@ -533,21 +604,7 @@ impl Recall {
             // what it held has faded: the stop is taken as it is
             self.tape[k].iter_mut().for_each(|v| *v = 0.0);
         }
-        let mut rest = vec![0.0; lay.answers];
-        for s in 0..SLOTS {
-            rest[lay.starts[s] + lay.resting[s] as usize] = 1.0;
-        }
-        let rate = self.rule.rate;
-        for b in 0..lay.bins {
-            let held = &mut self.tape[k][b * lay.answers..(b + 1) * lay.answers];
-            if held.iter().any(|v| *v != 0.0) {
-                for (v, given) in held.iter_mut().zip(&rest) {
-                    *v += rate * (given - *v);
-                }
-            } else {
-                held.copy_from_slice(&rest);
-            }
-        }
+        bind(&mut self.tape[k], &vec![lay.resting; lay.bins], self.rule.rate);
         self.hold[k] += self.rule.gain * (1.0 - self.hold[k]);
         self.paid[k] += 1;
         self.name[k].iter_mut().for_each(|v| *v = 0.0);
@@ -605,36 +662,13 @@ impl Recall {
     /// none in the stretches lived. The acts of a tape are its answers that are no rest (a
     /// hop, a take, a turn); a tape of rest alone counts every answer.
     pub fn followed(&self) -> Option<f64> {
-        let lay = layout();
         let window = self.window.as_ref()?;
         if window.rows.is_empty() {
             return None;
         }
         let k = window.k;
         let answers: Vec<Answers> = window.rows.iter().map(|row| row.answers).collect();
-        let done = stretches(&answers);
-        let (mut acts, mut every) = (Vec::new(), Vec::new());
-        for (b, done) in done.iter().enumerate() {
-            if done[0] < 0 {
-                break;
-            }
-            let stretch = self.stretch(k, b);
-            for s in 0..SLOTS {
-                let (most, shown) = most_of(&stretch[lay.starts[s]..lay.starts[s] + lay.widths[s]], self.hold[k]);
-                if most >= self.rule.show {
-                    let same = shown as i64 == done[s];
-                    every.push(same);
-                    if shown as i64 != lay.resting[s] {
-                        acts.push(same);
-                    }
-                }
-            }
-        }
-        let counted = if acts.is_empty() { every } else { acts };
-        if counted.is_empty() {
-            return None;
-        }
-        Some(counted.iter().filter(|same| **same).count() as f64 / counted.len() as f64)
+        kept_to(&answers, &self.tape[k], self.hold[k], self.rule.show)
     }
 
     /// The window ends. A tape that was followed and not paid loses of its hold.
@@ -642,8 +676,7 @@ impl Recall {
         if let Some(window) = &self.window {
             if window.shown && !window.paid && self.followed().unwrap_or(0.0) >= 0.5 {
                 let k = window.k;
-                let floor = self.rule.floor_most.min(self.rule.floor_per_paid * self.paid[k] as f64);
-                self.hold[k] = floor.min(self.hold[k]).max(self.hold[k] * self.rule.fade);
+                self.hold[k] = faded(self.hold[k], self.paid[k], &self.rule);
                 self.event = Some(Did::Faded);
             }
         }
@@ -664,21 +697,32 @@ impl Recall {
         self.window.as_ref().filter(|window| window.rows.len() < layout().span)
     }
 
+    /// Whether the sense shows the quirk of the toy the eyes rest on: no word is on the ear and
+    /// a quirk shows.
+    fn quirk_shows(&self) -> bool {
+        self.on().is_none() && self.quirk_on && self.quirk.on()
+    }
+
     /// The sense `recall`. `depth` holds the depth of each trace of the repertoire.
     pub fn read(&self, depth: &[f64]) -> Vec<f64> {
         let lay = layout();
         let mut out = vec![0.0; lay.width];
+        let quirk = self.quirk_shows();
         if let Some(window) = self.on() {
             let (k, age) = (window.k, window.rows.len());
             out[1..AT_ACTS].copy_from_slice(&along(self.known(depth[k]), FAMILIAR_FIELDS, 0.0, 1.0));
             for (shown, held) in out[AT_ACTS..AT_ACTS + lay.answers].iter_mut().zip(self.stretch(k, age / lay.bin)) {
                 *shown = held * self.hold[k];
             }
+        } else if quirk {
+            // no word on the ear: the quirk of the toy the eyes rest on
+            out[1..AT_ACTS].copy_from_slice(&along(self.quirk.known(self.rule.familiar), FAMILIAR_FIELDS, 0.0, 1.0));
+            out[AT_ACTS..AT_ACTS + lay.answers].copy_from_slice(&self.quirk.row());
         }
         if let Some(wanted) = &self.wanted {
             out[AT_ACTS + lay.answers + wanted.kind] = wanted.tally;
         }
-        out[0] = if self.on().is_none() && self.wanted.is_none() { 1.0 } else { 0.0 };
+        out[0] = if self.on().is_none() && !quirk && self.wanted.is_none() { 1.0 } else { 0.0 };
         out
     }
 
@@ -688,13 +732,9 @@ impl Recall {
         let mut acts = [None; SLOTS];
         if let Some(window) = self.on() {
             let (k, age) = (window.k, window.rows.len());
-            let stretch = self.stretch(k, age / lay.bin);
-            for s in 0..SLOTS {
-                let (most, shown) = most_of(&stretch[lay.starts[s]..lay.starts[s] + lay.widths[s]], self.hold[k]);
-                if most >= self.rule.show {
-                    acts[s] = Some(shown as i64);
-                }
-            }
+            acts = acts_of(self.stretch(k, age / lay.bin), self.hold[k], self.rule.show);
+        } else if self.quirk_shows() {
+            acts = self.quirk.shown(self.rule.show).1;
         }
         Shown { acts, wanted: self.wanted.map(|wanted| wanted.kind), word: self.on().is_some() }
     }

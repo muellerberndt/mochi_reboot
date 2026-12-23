@@ -150,6 +150,13 @@ pub trait BrainPort {
     /// The one place attended (`brain.focus`), None with no focus.
     fn focus(&self) -> Option<Focus>;
 
+    /// Whether the focus turned at this moment to a thing of the map (`brain.focus.turned`
+    /// with `brain.focus.sense == "map"`): the library's own orienting to what is new. A brain
+    /// that tells none gives false.
+    fn focus_turned(&self) -> bool {
+        false
+    }
+
     /// The top-down gain at each of `places` (`brain.orienting.gains(places)`): above one at
     /// the focus, one far from it.
     fn gains(&self, places: &[[f64; 2]]) -> Answer<Vec<f64>>;
@@ -161,6 +168,18 @@ pub trait BrainPort {
 
     /// Sets the arousal's level. A brain with no arousal takes no notice.
     fn set_arousal(&mut self, level: f64);
+
+    /// The arousal's threshold (`brain.arousal.config.threshold`), None for a brain with no
+    /// arousal or none to read.
+    fn threshold(&self) -> Option<f64> {
+        None
+    }
+
+    /// Sets the arousal's threshold (`brain.retune(arousal_threshold=)`). A brain with no
+    /// arousal takes no notice.
+    fn set_threshold(&mut self, _threshold: f64) -> Answer<()> {
+        Ok(())
+    }
 
     // -- the recall memory
 
@@ -177,6 +196,11 @@ pub trait BrainPort {
 
     /// Sets the choice's temperature (`brain.retune(temperature=)`).
     fn retune(&mut self, temperature: f64) -> Answer<()>;
+    /// The factor on each motor slot's temperature where `live` draws its answers, None for
+    /// the brain's own (`mind.posture`). A brain that draws nothing takes no notice.
+    fn set_slot_heat(&mut self, _factors: Option<Vec<f64>>) -> Answer<()> {
+        Ok(())
+    }
 
     /// One lived moment (`brain.live(observation, reward=, rest=)`): the outcome of the last
     /// act where one is pending, a rest of the brain where `rest` says so, and the answer of
@@ -205,5 +229,17 @@ pub trait BrainPort {
     /// a brain with no surprise.
     fn view_surprise(&self) -> Option<f64> {
         None
+    }
+
+    /// The settled activation and the dopamine after the moment, for the brain view
+    /// (`crate::brainview`). None for a brain that holds no settled state.
+    fn view_neural(&self) -> Option<crate::brainview::Neural> {
+        None
+    }
+
+    /// The brain's populations by name and the neurons that read each sense, for the brain
+    /// view. Empty for a brain that holds none.
+    fn view_regions(&self) -> (Vec<(String, std::ops::Range<usize>)>, Vec<(String, Vec<usize>)>) {
+        (Vec::new(), Vec::new())
     }
 }

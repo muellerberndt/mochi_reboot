@@ -49,7 +49,7 @@ def lives(a, folder: str, first: int, count: int, lead: float, brain: str) -> No
         args = ["life.py", "--out", out, "--seed", str(seed), "--moments", str(a.moments),
                 "--lead", str(lead), "--size", a.size, "--compose", a.compose, "--genes", a.genes,
                 "--mother", a.mother, "--keeper", a.keeper, "--day", str(a.day),
-                "--start", a.start]
+                "--start", a.start, "--fancy", a.fancy]
         if brain:
             args += ["--brain", brain]
         jobs.append(run(args, os.path.join(out, "life")))
@@ -124,6 +124,7 @@ if __name__ == "__main__":
     p.add_argument("--genes", default="{}", help="the mind's genes, as JSON")
     p.add_argument("--mother", default="{}", help="the mother's settings, as JSON")
     p.add_argument("--keeper", default="{}", help="the keeper's settings, as JSON")
+    p.add_argument("--fancy", default="{}", help="the constants of a fancy in the school's lives, as JSON")
     p.add_argument("--lives", type=int, default=24)
     p.add_argument("--moments", type=int, default=5000)
     p.add_argument("--lead", default="1,0.5,0.25,0", help="the mother's share of each round")

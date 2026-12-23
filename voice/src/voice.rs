@@ -3,13 +3,16 @@
 //! An ear code is 16 frames of 13 band levels with the mean taken out and the scale set to unit
 //! length. `say` reads it as a pattern of band levels over time: its largest value becomes the
 //! loudest level, its smallest `Tuning::dynamic` nats below it, and the 16 frames are stretched
-//! over the sound by straight lines. A source in Mochi's voice (a glottal pulse train at the
-//! voice's pitch, and noise) runs through 13 band-pass filters on the ear's mel band edges, each
+//! over the sound by straight lines. A source in Mochi's voice (the harmonics of the voice's
+//! pitch, and noise) runs through 13 band-pass filters on the ear's mel band edges, each
 //! multiplied by `Voice::formant`, and each band is set to its level frame by frame.
 //!
-//! A band between two harmonics of a high voice, or below its pitch, holds little of the pulse
-//! train. There the band is filled with noise. The share is read from where the harmonics lie
-//! in the band.
+//! A band between two harmonics of a high voice, or below its pitch, holds little of the
+//! harmonics. Above `Tuning::hiss_above` such a band is filled with noise; below it, where a
+//! high voice's hiss sounds like a whisper under the tone, the noise keeps `Tuning::hush` of its
+//! share and the harmonics carry the rest. The share is read from where the harmonics lie in the
+//! band. The sweet voice (`Tuning::default()`) keeps a tenth of that hiss, starts its harmonics
+//! at spread phases for a round tone, and lets the pitch rise again at the word's end.
 //!
 //! The levels are set in a loop: the sound is rendered, measured by the ear's own front end on
 //! the voice's band edges, and each band's gain is moved toward its level, `Tuning::rounds`
@@ -32,7 +35,12 @@ pub const SECONDS: f64 = 0.70;
 /// the gain it was given.
 const EAR_TOP: f64 = 7000.0;
 
-/// How the vocoder turns a code into levels and fills its bands. `say` uses `Tuning::default()`.
+/// How the vocoder turns a code into levels, fills its bands and moves the pitch, and the
+/// limits of the voices it speaks in. `say` uses `Tuning::default()`, the sweet voice: a tenth
+/// of the noise in the bands under `hiss_above`, harmonics that start at spread phases, a
+/// melody that rises again at the word's end, and voices drawn from `LIMITS`. `Tuning::vocoder()` is the voice
+/// the crate had before it: noise wherever the harmonics leave a band empty, a pulse train, a
+/// melody that falls at the end, and voices drawn from `VOCODER_LIMITS`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {
     /// Nats between the code's smallest and largest value as band levels. 6.5 nats are 28 dB.
@@ -47,11 +55,50 @@ pub struct Tuning {
     pub rounds: usize,
     /// The share of a measured error that a round corrects.
     pub step: f64,
+    /// Hz: in a band centred lower, the noise that fills what the harmonics leave empty is cut
+    /// to `hush` of its share, and the harmonics that reach the band carry the rest. 0 lets
+    /// noise fill any band the harmonics leave empty.
+    pub hiss_above: f64,
+    /// The share of that noise a band under `hiss_above` keeps: 0 none, 1 all of it.
+    pub hush: f64,
+    /// How far a loud stretch of the word raises the pitch, in pitch ranges.
+    pub stress: f64,
+    /// How far the pitch drifts down over the word, in pitch ranges.
+    pub fall: f64,
+    /// How far the pitch rises again over the last 30 % of the word, in pitch ranges.
+    pub lilt: f64,
+    /// Whether the harmonics start at spread phases (`-PI k (k - 1) / harmonics`, Schroeder's),
+    /// which gives a round tone. With all of them at phase 0 the source is a pulse train, which
+    /// buzzes.
+    pub round: bool,
+    /// The lowest and highest value of each of a voice's seven parameters: a voice is held
+    /// inside them before it speaks.
+    pub limits: [(f32, f32); Voice::PARAMS],
 }
 
 impl Default for Tuning {
     fn default() -> Tuning {
-        Tuning { dynamic: 6.5, noise_fill: 0.05, width: 1.0, rounds: 3, step: 0.7 }
+        Tuning {
+            dynamic: 6.5,
+            noise_fill: 0.05,
+            width: 1.0,
+            rounds: 3,
+            step: 0.7,
+            hiss_above: 2000.0,
+            hush: 0.1,
+            stress: 0.45,
+            fall: 0.1,
+            lilt: 0.45,
+            round: true,
+            limits: LIMITS,
+        }
+    }
+}
+
+impl Tuning {
+    /// The vocoder as the crate had it before the sweet voice, for comparison.
+    pub fn vocoder() -> Tuning {
+        Tuning { hiss_above: 0.0, hush: 1.0, stress: 0.2, fall: 0.35, lilt: 0.0, round: false, limits: VOCODER_LIMITS, ..Tuning::default() }
     }
 }
 
@@ -59,22 +106,23 @@ impl Default for Tuning {
 /// an octave below the voice's pitch, and the most nats a band is lowered (2 nats are 9 dB).
 pub const THIN: f64 = 2.0;
 
-/// What makes one Mochi's voice its own.
+/// What makes one Mochi's voice its own. The ranges below are those of `LIMITS`, the sweet
+/// voice's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Voice {
-    /// Base pitch, Hz: 280 to 520.
+    /// Base pitch, Hz: 270 to 440.
     pub pitch: f32,
-    /// Pitch range, semitones the pitch moves over a word: 1.5 to 6.
+    /// Pitch range, semitones the pitch moves over a word: 3 to 7.
     pub range: f32,
-    /// Breathiness, the share of noise in a band that holds harmonics: 0.05 to 0.35.
+    /// Breathiness, the share of noise in a band that holds harmonics: 0.02 to 0.12.
     pub breath: f32,
-    /// Vibrato rate, Hz: 5 to 9.
+    /// Vibrato rate, Hz: 5.5 to 8.
     pub vibrato_rate: f32,
-    /// Vibrato depth, semitones: 0.1 to 0.6.
+    /// Vibrato depth, semitones: 0.05 to 0.25.
     pub vibrato_depth: f32,
-    /// Formant shift, the factor on the band edges: 0.9 to 1.25.
+    /// Formant shift, the factor on the band edges: 1.0 to 1.25.
     pub formant: f32,
-    /// Speed: a word lasts `SECONDS / speed`: 0.8 to 1.3.
+    /// Speed: a word lasts `SECONDS / speed`: 0.95 to 1.35.
     pub speed: f32,
     /// Thinness: 0 to 1. A band below the voice's pitch holds no harmonic and sounds as noise.
     /// At 0 such a band sounds at the code's level. At 1 a band more than half an octave below
@@ -85,26 +133,36 @@ pub struct Voice {
 }
 
 /// The lowest and highest value of each of the seven parameters a seed draws, in the order of
-/// `Voice::params`.
+/// `Voice::params`: the sweet voice's. Quicker than the vocoder's, with a wider melody, little
+/// breath, a light vibrato and a mouth no larger than a person's.
 pub const LIMITS: [(f32, f32); Voice::PARAMS] =
+    [(270.0, 440.0), (3.0, 7.0), (0.02, 0.12), (5.5, 8.0), (0.05, 0.25), (1.0, 1.25), (0.95, 1.35)];
+
+/// The limits of the voices of `Tuning::vocoder()`.
+pub const VOCODER_LIMITS: [(f32, f32); Voice::PARAMS] =
     [(280.0, 520.0), (1.5, 6.0), (0.05, 0.35), (5.0, 9.0), (0.1, 0.6), (0.9, 1.25), (0.8, 1.3)];
 
 impl Voice {
     /// The number of parameters a seed draws.
     pub const PARAMS: usize = 7;
 
-    /// A voice from a seed. Seven draws from `Rng::new(seed)` (mulberry32), each `u = unit()`,
-    /// in this order: pitch `280 * (520 / 280)^u`, range `1.5 + 4.5 u`, breath `0.05 + 0.3 u`,
-    /// vibrato rate `5 + 4 u`, vibrato depth `0.1 + 0.5 u`, formant `0.9 + 0.35 u`, speed
-    /// `0.8 + 0.5 u`. The thinness is 0.
+    /// A voice from a seed, inside `LIMITS`. Seven draws from `Rng::new(seed)` (mulberry32),
+    /// each `u = unit()`, in this order: pitch `low * (high / low)^u`, then each other parameter
+    /// `low + (high - low) u`: range, breath, vibrato rate, vibrato depth, formant, speed. The
+    /// thinness is 0.
     pub fn from_seed(seed: u32) -> Voice {
+        Voice::from_seed_within(seed, &LIMITS)
+    }
+
+    /// A voice from a seed, drawn as `from_seed` draws it inside other limits.
+    pub fn from_seed_within(seed: u32, limits: &[(f32, f32); Voice::PARAMS]) -> Voice {
         let mut rng = Rng::new(seed);
         let mut p = [0.0f32; Voice::PARAMS];
-        for (i, (low, high)) in LIMITS.iter().enumerate() {
+        for (i, (low, high)) in limits.iter().enumerate() {
             let u = rng.unit();
             p[i] = if i == 0 { (*low as f64 * (*high as f64 / *low as f64).powf(u)) as f32 } else { (*low as f64 + (*high - *low) as f64 * u) as f32 };
         }
-        Voice::from_params(&p)
+        Voice::held_within(&p, limits)
     }
 
     /// The seven parameters in order: pitch, range, breath, vibrato rate, vibrato depth, formant,
@@ -113,16 +171,20 @@ impl Voice {
         [self.pitch, self.range, self.breath, self.vibrato_rate, self.vibrato_depth, self.formant, self.speed]
     }
 
-    /// The voice with each parameter held inside its limits and the thinness from 0 to 1.
-    fn held(&self) -> Voice {
+    /// The voice with each parameter held inside `limits` and the thinness from 0 to 1.
+    fn held(&self, limits: &[(f32, f32); Voice::PARAMS]) -> Voice {
         let thin = if self.thin.is_finite() { self.thin.max(0.0).min(1.0) } else { 0.0 };
-        Voice { thin, ..Voice::from_params(&self.params()) }
+        Voice { thin, ..Voice::held_within(&self.params(), limits) }
     }
 
-    /// A voice from its seven parameters in that order, each held inside its limits, at
+    /// A voice from its seven parameters in that order, each held inside `LIMITS`, at
     /// thinness 0.
     pub fn from_params(p: &[f32; Voice::PARAMS]) -> Voice {
-        let at = |i: usize| if p[i].is_finite() { p[i].max(LIMITS[i].0).min(LIMITS[i].1) } else { LIMITS[i].0 };
+        Voice::held_within(p, &LIMITS)
+    }
+
+    fn held_within(p: &[f32; Voice::PARAMS], limits: &[(f32, f32); Voice::PARAMS]) -> Voice {
+        let at = |i: usize| if p[i].is_finite() { p[i].max(limits[i].0).min(limits[i].1) } else { limits[i].0 };
         Voice { pitch: at(0), range: at(1), breath: at(2), vibrato_rate: at(3), vibrato_depth: at(4), formant: at(5), speed: at(6), thin: 0.0 }
     }
 }
@@ -141,7 +203,7 @@ fn bands_of(voice: &Voice) -> ([f64; BANDS], [f64; BANDS]) {
 /// its own word this way gets the code it said, whatever its formant shift. `ear::hear` is the
 /// ear every other sound is heard with.
 pub fn hear_own(pcm: &[f32], sample_rate: f64, voice: &Voice) -> Option<Utterance> {
-    let voice = voice.held();
+    let voice = voice.held(&LIMITS);
     let (_, thin) = bands_of(&voice);
     hear_with(pcm, sample_rate, &mut Frontend::scaled(voice.formant as f64), &thin)
 }
@@ -162,13 +224,15 @@ fn stretched(code: &[f32], f: usize, count: usize, b: usize) -> f64 {
 }
 
 /// The rise and fall of the pitch over a word: `u` from 0 to 1, the value within about half a
-/// range above and below zero.
-fn arc(u: f64) -> f64 {
-    ((PI * u.powf(0.7)).sin() * 0.5 - 0.35 * u) / 0.75
+/// range above and below zero. It rises, falls by `fall` ranges over the word and rises again
+/// by `lilt` ranges over its last 30 %.
+fn arc(u: f64, fall: f64, lilt: f64) -> f64 {
+    let end = ((u - 0.7) / 0.3).clamp(0.0, 1.0);
+    ((PI * u.powf(0.7)).sin() * 0.5 - fall * u + lilt * end * end * (3.0 - 2.0 * end)) / 0.75
 }
 
-/// One ear code said in a voice: samples at `RATE`, from -1 to 1, `SECONDS / speed` long (0.55
-/// to 0.9 s). The same code and voice give the same samples. A code that is not 208 finite
+/// One ear code said in a voice: samples at `RATE`, from -1 to 1, `SECONDS / speed` long (0.52
+/// to 0.74 s in the sweet voice's limits). The same code and voice give the same samples. A code that is not 208 finite
 /// values, or one of a single level, gives no samples.
 pub fn say(code: &[f32], voice: &Voice) -> Vec<f32> {
     render(code, voice, &Tuning::default()).samples
@@ -196,7 +260,7 @@ pub fn render(code: &[f32], voice: &Voice, tuning: &Tuning) -> Rendering {
     if high - low < 1e-6 {
         return Rendering::default();
     }
-    let voice = voice.held();
+    let voice = voice.held(&tuning.limits);
     let shift = voice.formant as f64;
     let count = frames_of(voice.speed as f64);
     let n16 = FRAME + HOP * (count - 1);
@@ -233,11 +297,12 @@ pub fn render(code: &[f32], voice: &Voice, tuning: &Tuning) -> Rendering {
         let seconds = t as f64 / rate;
         let u = t as f64 / (n - 1) as f64;
         let vibrato = voice.vibrato_depth as f64 * (seconds / 0.12).min(1.0) * (2.0 * PI * voice.vibrato_rate as f64 * seconds).sin();
-        let semitones = voice.range as f64 * (arc(u) + 0.2 * stress(t)) + vibrato;
+        let semitones = voice.range as f64 * (arc(u, tuning.fall, tuning.lilt) + tuning.stress * stress(t)) + vibrato;
         *p = voice.pitch as f64 * 2f64.powf(semitones / 12.0);
     }
 
-    // the sources: a pulse train (harmonics of the pitch, the k-th at 1 / k) and white noise
+    // the sources: the harmonics of the pitch, the k-th at 1 / k and at its starting phase, and
+    // white noise
     let top = pitch.iter().cloned().fold(0.0f64, f64::max);
     let harmonics = ((0.42 * rate / top) as usize).max(1);
     let mut seed = 0x811C_9DC5u32; // the noise's draw is read from the code and the voice
@@ -245,6 +310,12 @@ pub fn render(code: &[f32], voice: &Voice, tuning: &Tuning) -> Rendering {
         seed = (seed ^ v.to_bits()).wrapping_mul(0x0100_0193);
     }
     let mut rng = Rng::new(seed);
+    let start: Vec<(f64, f64)> = (1..=harmonics)
+        .map(|k| {
+            let at = if tuning.round { -PI * (k * (k - 1)) as f64 / harmonics as f64 } else { 0.0 };
+            (at.cos(), at.sin())
+        })
+        .collect();
     let mut pulses = vec![0.0f64; n];
     let mut noise = vec![0.0f64; n];
     let mut phase = 0.0f64;
@@ -253,14 +324,20 @@ pub fn render(code: &[f32], voice: &Voice, tuning: &Tuning) -> Rendering {
         if phase > 2.0 * PI {
             phase -= 2.0 * PI;
         }
-        // sin(k phase) for k = 1, 2, ... by the recurrence sin(k x) = 2 cos(x) sin((k - 1) x) - sin((k - 2) x)
-        let (first, twice) = (phase.sin(), 2.0 * phase.cos());
-        let (mut before, mut this, mut s) = (0.0, first, 0.0);
-        for k in 1..=harmonics {
-            s += this / k as f64;
-            let next = twice * this - before;
-            before = this;
-            this = next;
+        // sin(k phase + a_k) for k = 1, 2, ..., from sin(k x) and cos(k x) by the recurrences
+        // f(k x) = 2 cos(x) f((k - 1) x) - f((k - 2) x)
+        let twice = 2.0 * phase.cos();
+        let (mut sin_before, mut sin_this) = (0.0, phase.sin());
+        let (mut cos_before, mut cos_this) = (1.0, phase.cos());
+        let mut s = 0.0;
+        for (k, (ca, sa)) in start.iter().enumerate() {
+            s += (sin_this * ca + cos_this * sa) / (k + 1) as f64;
+            let sin_next = twice * sin_this - sin_before;
+            let cos_next = twice * cos_this - cos_before;
+            sin_before = sin_this;
+            sin_this = sin_next;
+            cos_before = cos_this;
+            cos_this = cos_next;
         }
         pulses[t] = s;
         noise[t] = rng.noise();
@@ -304,7 +381,9 @@ pub fn render(code: &[f32], voice: &Voice, tuning: &Tuning) -> Rendering {
                 fill += w * w * (centre[b] / hz) * (centre[b] / hz);
             }
             let breath = (voice.breath as f64 * (0.5 + centre[b] / 4000.0)).min(0.95);
-            let share = (1.0 - breath) * fill / (fill + tuning.noise_fill);
+            let filled = fill / (fill + tuning.noise_fill);
+            let empty = if centre[b] < tuning.hiss_above { tuning.hush } else { 1.0 };
+            let share = 1.0 - breath * filled - empty * (1.0 - filled);
             let reference = 0.5 * (f0 / centre[b]).min(1.0).powi(2); // one harmonic at the centre
             gain_voiced[f][b] = (share / (power(&voiced[b], f) + 0.02 * reference)).sqrt();
             gain_hissed[f][b] = ((1.0 - share) / (power(&hissed[b], f) + 1e-9)).sqrt();

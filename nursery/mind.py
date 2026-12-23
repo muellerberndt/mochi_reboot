@@ -52,6 +52,7 @@ from contract import (ANSWER, BEARINGS, EAR, FLOOR, KIND, KINDS, LOOK, MOMENT, N
                       PER_BEARING, READINGS, RING_BEARING, RING_NEAR, RING_PER_KIND, SENSES, SLOT,
                       SLOTS, SPEC, TASTED, TUNED, adapted, along, around, bells, body_tuned,
                       look_read, look_rows, made_up, near, rays_tuned, standard, wrap)
+from quirk import Quirks
 from recall import NAMELESS, Recall
 from repertoire import Repertoire
 from rows import whole
@@ -66,13 +67,18 @@ GENES = {
     "ear_echo": int(RULES["ear"]["echo"]),             # moments its echo fades over after that
     "ear_gain": float(RULES["ear"]["gain"]),           # the length of a heard code as the brain takes it
     "word_heat": float(RULES["ear"]["heat"]),          # times the choice's temperature while a word is on the ear
+    "lie_heat": float(RULES["posture"]["lie_heat"]),   # times the choice's temperature for the lie slot where it draws
     "rouse": float(RULES["ear"]["rouse"]),             # the arousal a word on the ear holds the brain at
     "voice_hold": int(RULES["voice"]["hold"]),         # moments an utterance of its own lasts
     "voice_gap": int(RULES["voice"]["gap"]),           # moments of silence after it
     "repertoire": True,    # words are the few heard sounds it took up (`repertoire.py`)
     "heart": True,         # mood and trust move with what is lived
     "recall": True,        # the memory of heard words shows what was paid after a word
+    "quirks": True,        # the memory of quirks shows what was paid at a kind of toy (`quirk.py`)
+    "liking": True,        # the tastes move with what a toy brought (spec `mind.liking`)
+    "fancy": True,         # a bored Mochi wants the toy it likes best (spec `mind.fancy`)
     "recite": float(RULES["said"]["recite"]),          # the chance an utterance with no word for the moment is a word
+    "sleep_calm": float(RULES["sleep"]["calm"]),   # the arousal threshold a brain lives at while lying; 0 for its own
     "rest_every": int(RULES["sleep"]["rest_every"]),   # moments between two rests while asleep; 0 for no rest
     "consolidation": float(RULES["sleep"]["consolidation"]),   # the brain's recall consolidation in this
                            # life (lessons of paid acts at paid moments and in a rest); None leaves the brain's own
@@ -80,10 +86,14 @@ GENES = {
     "taught_by": "all",    # the pay the brain learns from: "all", or "player" for what its player
                            # did to it alone (treat, stroke, fright, hit)
     "near": 0.3,           # metres within which a thing is the focus's thing
+    "search": bool(RULES["recall"]["search"]),   # a kind a word wants draws the eyes to the nearest known thing of it
     "ahead": 0.26,         # radians around the head's direction the eyes rest on with no focus
+    "orient": True,        # something sudden takes the head and the eyes (spec `mind.orient`)
 }
 SILENT_LOOK = {name: np.zeros((1, LOOK.widths[name])) for name in READINGS}
 MOOD, TRUST, FRIGHT = (RULES["heart"][k] for k in ("mood", "trust", "fright"))
+LIKING, FANCY, ORIENT = RULES["liking"], RULES["fancy"], RULES["orient"]
+QUIRK_TOYS = frozenset(int(k) for k in TASTED) | {KIND["hand"]}   # the kinds a quirk is kept for
 PLAYERS_PAY = ("treat", "stroke", "fright", "hit")    # the pay a player's hand and button give
 WEIGHTS = np.array(MOOD["weights"], dtype=float)
 
@@ -105,6 +115,9 @@ class Mind:
             raise ValueError(f"a taste holds {len(TASTED)} numbers, one for each kind of toy")
         self.taste = np.ones(len(KINDS))    # times the curiosity a thing of each kind gives
         self.taste[TASTED] = self.trait["taste"]
+        self.tasted = frozenset(int(k) for k in TASTED)
+        self.since_fancy = int(FANCY["every"])   # moments since its liking last made it want a toy
+        self.fancied: int | None = None     # the kind its liking made it want at this moment
         if self.gene["taught_by"] not in ("all", "player"):
             raise ValueError(f"taught_by is \"all\" or \"player\", not {self.gene['taught_by']!r}")
         self.brain, self.room, self.home = brain, room, brain.space
@@ -116,8 +129,12 @@ class Mind:
         self.call = adapted(EAR.code(made_up(np.random.default_rng((seed, 6)))))
         self.repertoire = Repertoire(EAR.width, seed, **{
             **{k: RULES["repertoire"][k] for k in ("agree", "fade", "most", "traces")},
+            "kept": int(RULES["repertoire"]["spoken"]["kept"]),
+            "spoken_agree": float(RULES["repertoire"]["spoken"]["agree"]),
             "take": float(RULES["repertoire"]["take"]) * self.trait["keen"]})
         self.recall = Recall(self.repertoire)
+        self.quirk = Quirks(self.recall) if self.gene["quirks"] and self.gene["recall"] else None
+        self.recall.quirk = self.quirk
         self.mood = float(MOOD["start"])
         self.trust = float(min(1.0, TRUST["start"] * self.trait["bold"]))
         self.hand_at: np.ndarray | None = None   # where the eyes saw the hand a moment ago
@@ -133,24 +150,37 @@ class Mind:
         self.heard: list | None = None      # an utterance on the ear and its age in moments
         self.cool = float(brain.learner.config.temperature)   # the choice's own temperature
         self.hot = False
+        self._posture(brain)
         self.saying: np.ndarray | None = None
         # a sampled action awaits its outcome (a loaded brain may hold one)
         self.pending = getattr(brain, "decision_id", None) is not None
+        self.lying = False      # the body lies, as the moment's senses report it
+        self.calmed = False     # the brain lives at the threshold `sleep_calm` while the body lies
+        self.threshold = None   # the brain's own arousal threshold, read when it is first changed
         self.asleep_for = 0
         self.things: list = []              # the map's things in the body's frame
         self.own = np.zeros(len(SLOTS), dtype=int)   # the brain's own answers of the last moment
         self.attended: tuple = (None, False)  # the thing the eyes rest on; whether the focus chose it
+        self.sought = False                 # whether a wanted kind drew the eyes to it
+        self.toy: list | None = None        # the toy the eyes last rested on: kind, metres, moments since
         self.pointed: list | None = None    # the kind the hand last showed, and the moments since
+        self.where: dict = {}               # the room's id of each thing the eyes saw, and where they saw it last
+        self.habit: dict = {}               # how much each source of a sudden thing has worn off
+        self.orient: dict | None = None     # what took the head: {"place", "left", "why"}
+        self.oriented: str | None = None    # what took the head at this moment, for the mind view
+        self.called: list = []              # what the ear and the hand brought since the last moment
         self.view: dict = {}
         self.moments = 0
 
-    def hear(self, code: np.ndarray) -> bool:
-        """An utterance reaches the ear: the code the ear gives (`contract.EAR`). Gives whether
-        it was taken up as a word at this hearing."""
+    def hear(self, code: np.ndarray, key: np.ndarray | None = None) -> bool:
+        """An utterance reaches the ear: the code the ear gives (`contract.EAR`), and the key of
+        a spoken take where the ear gives one (`spoken.py`). Gives whether it was taken up as a
+        word at this hearing."""
         heard = adapted(code)
         self.heard = [heard, 0]
+        self.called.append(("word", None))
         self.room.heard()
-        taken = self.gene["repertoire"] and self.repertoire.hear(heard)
+        taken = self.gene["repertoire"] and self.repertoire.hear(heard, key)
         if self.gene["repertoire"] and self.gene["recall"]:
             arrive = float(RULES["recall"]["arrive"])
             shown = None if self.pointed is None else self.pointed[0]
@@ -162,6 +192,62 @@ class Mind:
         """A sharp sound reaches it, as a shout is: a fright with no hand in it, at the next
         moment."""
         self.scolded = True
+
+    def knock(self, place) -> None:
+        """The player's hand knocks on the floor at `place` (the map's frame, metres)."""
+        self.called.append(("knock", np.asarray(place, dtype=float).reshape(2)))
+
+    def _sudden(self, sensed, at: np.ndarray, things: list) -> None:
+        """The orienting reflex (spec `mind.orient`): what is sudden at this moment, and the
+        head's turn to it."""
+        called, self.called = self.called, []
+        self.oriented = None
+        for seen in sensed.seen:
+            self.where[int(seen["id"])] = np.asarray(seen["place"], dtype=float)
+        for key in list(self.habit):
+            self.habit[key] *= float(ORIENT["fade"])
+            if self.habit[key] < 0.01:
+                del self.habit[key]
+        if self.orient is not None:
+            self.orient["left"] -= 1
+            if self.orient["left"] <= 0:
+                self.orient = None
+        if not self.gene["orient"]:
+            return
+        sources = []
+        for event in sensed.events:
+            if event["e"] in ORIENT["events"] and int(event.get("id", -1)) in self.where:
+                place = self.where[int(event["id"])]
+                if np.linalg.norm(place - at) > float(ORIENT["own"]):
+                    sources.append((f"{event['e']}:{int(event['id'])}", event["e"], place))
+        for why, place in called:
+            if why == "word":
+                hands = [t for t in things if t["kind"] == KIND["hand"]]
+                if hands:
+                    sources.append(("word", "word", min(hands, key=lambda t: t["distance"])["place"]))
+            else:
+                sources.append(("knock", "knock", place))
+        focus = self.brain.focus
+        if focus is not None and focus.turned and focus.sense == "map" and things:
+            new = min(things, key=lambda t: float(np.linalg.norm(t["place"] - focus.place[:2])))
+            if np.linalg.norm(new["place"] - focus.place[:2]) <= self.gene["near"]:
+                sources.append((f"new:{int(new['kind'])}", "new", None))
+        for key, why, place in sources:
+            habit = self.habit.get(key, 0.0)
+            self.habit[key] = habit + 1.0
+            if 1.0 / (1.0 + habit) < float(ORIENT["least"]):
+                continue
+            self.oriented = why
+            if place is not None:
+                self.orient = {"place": np.asarray(place, dtype=float), "left": int(ORIENT["hold"]),
+                               "why": why}
+
+    def _bearing(self, place: np.ndarray, at: np.ndarray, heading: float) -> float:
+        """The bearing of a place from the body, as the map's things have it."""
+        to = place - at
+        if float(np.linalg.norm(to)) < 1e-9:
+            return 0.0
+        return self.room.handed * wrap(np.arctan2(to[1], to[0]) - heading)
 
     def _shown(self) -> int | None:
         """The kind of the thing the hand shows: the thing the eyes rest on where the hand, in
@@ -184,12 +270,61 @@ class Mind:
             return int(thing["kind"])
         return None
 
+    def _rested(self) -> tuple:
+        """The kind of the thing the eyes rest on and how far it lies, (None, 0) for none."""
+        thing = self.attended[0]
+        return (None, 0.0) if thing is None else (int(thing["kind"]), float(thing["distance"]))
+
+    def _toy(self) -> tuple:
+        """The toy (or the hand) the eyes rest on within reach of a quirk, or rested on in the
+        last moments, and how far it lay; (None, 0) for none. A treat is a thing that draws
+        the eyes, so what it is for is the toy they were on before it."""
+        return (None, 0.0) if self.toy is None else (self.toy[0], self.toy[1])
+
+    def _watch_toy(self) -> None:
+        kind, distance = self._rested()
+        if kind in QUIRK_TOYS and distance <= RULES["quirk"]["range"]:
+            self.toy = [kind, distance, 0]
+        elif self.toy is not None:
+            self.toy[2] += 1
+            if self.toy[2] > int(RULES["recall"]["name_before"]):
+                self.toy = None
+
+    def _like(self, rate: float, goal: float) -> None:
+        """The taste for the kind of toy the eyes rest on moves toward `goal` by `rate`."""
+        kind, _ = self._toy()
+        if self.gene["liking"] and kind in self.tasted:
+            self.taste[kind] += float(rate) * (float(goal) - self.taste[kind])
+
+    def _fancy(self, sensed, things: list) -> None:
+        """A bored Mochi wants the toy it likes best (spec `mind.fancy`)."""
+        self.fancied = None
+        self.since_fancy += 1
+        if (not self.gene["fancy"] or self.since_fancy < FANCY["every"]
+                or self.recall.wanted is not None or self.recall.window is not None
+                or float(sensed.raw_needs[2]) < FANCY["bored"]
+                or sensed.body[5] > 0.5 or sensed.body[7] > 0.5):
+            return
+        arrive = float(RULES["recall"]["arrive"])
+        known = {int(t["kind"]) for t in things if t["kind"] in self.tasted}
+        at_it = {int(t["kind"]) for t in things if t["distance"] <= arrive}
+        liked = [k for k in sorted(known - at_it) if self.taste[k] >= FANCY["least"]]
+        if liked:
+            kind = max(liked, key=lambda k: (self.taste[k], -k))
+            self.recall.wanted = [kind, int(RULES["recall"]["want"]), 1.0]
+            self.since_fancy, self.fancied = 0, kind
+
     def _heart(self, sensed, at: np.ndarray, total: float) -> bool:
         """Mood and trust after this moment. Gives whether the moment held a fright."""
         events = {event["e"] for event in sensed.events}
         self.recall.happened(events)
+        worded = self.recall.window is not None     # a word on the ear takes the treat or the fright
         if "treat" in events and self.gene["recall"]:
             self.recall.treat()
+            if self.quirk is not None and not worded:
+                self.quirk.treat(*self._toy())
+        if "treat" in events:
+            self._like(LIKING["treat"], LIKING["most"])
         hand = next((s for s in sensed.seen if s["kind"] == KIND["hand"]), None)
         self.since_fright += 1
         fright = company = close = False
@@ -214,11 +349,14 @@ class Mind:
         if self.scolded:
             fright, self.scolded = fright or self.since_fright >= FRIGHT["every"], False
         if fright:
+            self._like(LIKING["fright"], LIKING["least"])
             self.since_fright = 0
             self.startled = int(round(self.gene["startle"] * self.trait["jumpy"]))
             total += float(FRIGHT["pay"])
             if self.gene["recall"]:
                 self.recall.fright()        # the word on the ear holds a stop from here on
+                if self.quirk is not None and not worded:
+                    self.quirk.fright(*self._toy())
         if not self.gene["heart"]:
             return fright
         warm, touchy = self.trait["warm"], self.trait["touchy"]
@@ -266,11 +404,51 @@ class Mind:
             self.brain.retune(temperature=self.cool * (heat if hot else 1.0))
             self.hot = hot
 
+    def _posture(self, brain) -> None:
+        """The lie slot drawn at `lie_heat` times the temperature the other slots are drawn at,
+        wherever the brain draws its answers (aroused in `live`, and in `act`); a greedy answer
+        is the same. A posture drawn anew with the full chance at every moment breaks a sleep
+        after a few moments."""
+        heat = float(self.gene["lie_heat"])
+        if heat == 1.0 or getattr(brain, "_posture_heat", None) == heat:
+            return
+        if not hasattr(brain, "_choose"):     # a stand-in that draws nothing takes no notice
+            return
+        choose = getattr(brain, "_choose_plain", brain._choose)
+        slot, slots = SLOT["lie"], len(SLOTS)
+
+        def chosen(x, drive, free, *, greedy, temperature=None, **rest):
+            if not greedy:
+                base = brain.learner.config.temperature if temperature is None else temperature
+                each = np.array(np.broadcast_to(np.asarray(base, dtype=float), (slots,)))
+                each[slot] *= heat
+                temperature = each
+            return choose(x, drive, free, greedy=greedy, temperature=temperature, **rest)
+
+        brain._choose_plain, brain._choose, brain._posture_heat = choose, chosen, heat
+
+    def _sleep_calm(self, lying: bool) -> None:
+        """While the body lies the brain lives at the arousal threshold `sleep_calm`, and at its
+        own threshold again when the body is up. A brain at a threshold above the arousal it
+        reaches lives each moment calm in its routine: it answers greedily and learns nothing,
+        so a lying that its answers keep is kept. At its own threshold a schooled brain is
+        roused at every moment, and the learning of each moment broke a sleep after a few
+        moments (`battery.py` animal). 0 leaves the brain's own threshold at every moment."""
+        calm = float(self.gene["sleep_calm"])
+        if calm <= 0.0 or self.brain.arousal is None or lying == self.calmed:
+            return
+        if self.threshold is None:
+            self.threshold = float(self.brain.arousal.config.threshold)
+        self.brain.retune(arousal_threshold=calm if lying else self.threshold)
+        self.calmed = lying
+
     def calm(self) -> None:
-        """The choice back at its own temperature (before the brain is saved)."""
+        """The choice back at its own temperature and the arousal at its own threshold (before
+        the brain is saved)."""
         if self.hot:
             self.brain.retune(temperature=self.cool)
             self.hot = False
+        self._sleep_calm(False)
 
     def _utter(self, observation) -> tuple[np.ndarray | None, str | None]:
         """What a spoken answer says at this moment, and what it is: "paid", "word", "call",
@@ -363,8 +541,20 @@ class Mind:
         return gaze
 
     def _attended(self, things: list, head: float) -> tuple[dict | None, bool]:
-        """The thing the eyes rest on: the focus's thing, else the nearest thing in view
-        straight ahead of the head."""
+        """The thing the eyes rest on: the nearest known thing of the kind a word wants,
+        else the focus's thing, else the nearest thing in view straight ahead of the head."""
+        wanted = self.recall.wanted
+        self.sought = False
+        if self.orient is not None and things:     # something sudden holds the eyes
+            near = min(things, key=lambda t: float(np.linalg.norm(t["place"] - self.orient["place"])))
+            if np.linalg.norm(near["place"] - self.orient["place"]) <= self.gene["near"]:
+                self.sought = True
+                return near, True
+        if self.gene["search"] and wanted is not None:
+            sought = [t for t in things if t["kind"] == wanted[0]]
+            if sought:
+                self.sought = True
+                return min(sought, key=lambda t: t["distance"]), True
         focus = self.brain.focus
         if focus is not None and things:
             best = min(things, key=lambda t: float(np.linalg.norm(t["place"] - focus.place[:2])))
@@ -398,8 +588,12 @@ class Mind:
         self.heard = None
         self.things = []
         self.recall.forget()
+        if self.quirk is not None:
+            self.quirk.forget()
         self.hand_at = None
         self.pointed = None
+        self.toy = None
+        self.where, self.habit, self.orient, self.called = {}, {}, None, []
 
     def sense(self, sensed) -> None:
         """The first half of a moment: the eye's reports reach the map, and the moment's
@@ -410,7 +604,9 @@ class Mind:
                           for s in sensed.seen],
                     lit=np.asarray(sensed.lit, dtype=bool))
         things = self.things = self._read_map(at, heading, sensed.seen)
+        self._sudden(sensed, at, things)
         thing, focused = self.attended = self._attended(things, sensed.head)
+        self._watch_toy()
         shown = self._shown()
         if shown is not None:
             self.pointed = [shown, 0]
@@ -420,13 +616,16 @@ class Mind:
                 self.pointed = None
         head = float(sensed.head)
         turn_to = thing["bearing"] if focused else 0.0
+        if self.orient is not None:
+            turn_to = self._bearing(self.orient["place"], at, heading)
         room.set_head(turn_to)
         gaze = np.zeros((1, SENSES["gaze"]))
         gaze[0, 0], gaze[0, 1] = 0.5 + 0.5 * np.sin(head), 0.5 + 0.5 * np.cos(head)
         if thing is not None:
             gaze[0, 2] = 0.5 + 0.5 * np.sin(thing["bearing"])
             gaze[0, 3] = 0.5 + 0.5 * np.cos(thing["bearing"])
-            gaze[0, 4] = min(1.0, brain.focus.held / 20.0) if focused else 0.0
+            held = 1.0 if self.sought else min(1.0, brain.focus.held / 20.0) if focused else 0.0
+            gaze[0, 4] = held
             gaze[0, 5] = float(abs(wrap(thing["bearing"] - head)) < 0.15)
             gaze[0, 6] = float(thing["seen"])
             gaze[0, 7] = np.exp(-thing["distance"])
@@ -437,6 +636,17 @@ class Mind:
         pay = dict(sensed.pay, curiosity=4.0 * fall)
         if self._heart(sensed, at, float(sum(pay.values()))):
             pay["fright"] = float(FRIGHT["pay"])
+        if pay["curiosity"] >= RULES["quirk"]["delight"]:
+            self._like(LIKING["delight"], LIKING["most"])
+        if self.gene["liking"]:             # a liking that is not kept up passes
+            born = np.asarray(self.trait["taste"], dtype=float)
+            self.taste[TASTED] += float(LIKING["back"]) * (born - self.taste[TASTED])
+        if self.quirk is not None:
+            worded = self.recall.window is not None
+            if pay["curiosity"] >= RULES["quirk"]["delight"] and not worded:
+                self.quirk.delight(*self._toy())
+            self.quirk.see(*self._rested(), word=worded)
+        self._fancy(sensed, things)
         total = float(sum(pay.values()))
         taught = total if self.gene["taught_by"] == "all" else float(
             sum(pay.get(part, 0.0) for part in PLAYERS_PAY))
@@ -463,6 +673,7 @@ class Mind:
         asleep = any(e["e"] == "slept" for e in sensed.events) or (
             self.asleep_for > 0 and sensed.body[5] > 0.5)
         self.asleep_for = self.asleep_for + 1 if asleep else 0
+        self.lying = bool(sensed.body[5] > 0.5)
         every = self.gene["rest_every"] if (self.gene["consolidation"] or 0.0) > 0.0 or (
             self.gene["consolidation"] is None) else 0      # a rest teaches through the consolidation
         rest = True if every > 0 and asleep and self.asleep_for % every == 1 else None
@@ -482,6 +693,7 @@ class Mind:
         observation, pay, total, rest, thing, at, heading, taught = self.now
         if mode == "alone":
             self._heat()
+            self._sleep_calm(self.lying)
             own = brain.live(observation, reward=[taught] if self.pending else None, rest=rest)
             self.pending = True
         elif mode in ("free", "led"):
@@ -518,6 +730,8 @@ class Mind:
             if self.heard[1] >= self.gene["ear_hold"] + self.gene["ear_echo"]:
                 self.heard = None
         self.recall.moment(answers, self.reached, self.said is not None)
+        if self.quirk is not None:
+            self.quirk.moment(*self.recall.past[-1])
         room.act(answers)
         focus = brain.focus
         self.view = {
@@ -529,10 +743,16 @@ class Mind:
             "said": self.said,
             "mood": self.mood, "trust": self.trust, "fright": "fright" in pay,
             "recall": dict(self.recall.shown(), event=self.recall.event),
+            "quirk": None if self.quirk is None else {
+                "kind": self.quirk.shown()["kind"], "event": self.quirk.event,
+                "at": None if self.quirk.event is None else self.quirk.at},
             "shown": None if self.pointed is None or self.pointed[1] else int(self.pointed[0]),
+            "fancied": self.fancied, "orient": self.oriented,
             "resting": bool(rest), "mode": mode, "at": at, "heading": heading,
         }
         self.recall.event = None
+        if self.quirk is not None:
+            self.quirk.event = None
         self.moments += 1
         return answers
 

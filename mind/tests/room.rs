@@ -488,6 +488,56 @@ fn the_room_tells_of_sleep_in_the_event_slept() {
 }
 
 #[test]
+fn lying_the_brain_lives_calm_and_up_at_its_own_threshold() {
+    let lab = Lab::new(2);
+    lab.place(2.0, 1.6, 0.0);
+    lab.needs([0.1, 0.9, 0.2, 0.1, 0.0]);
+    let calm = spec().sleep_calm;
+    let mut mind = mind(true);
+    assert!(calm > 0.0 && mind.gene.sleep_calm == calm, "a mind is born with the spec's `sleep_calm`");
+    mind.brain.threshold = Some(0.0);
+    let lies = |got: &Sensed| got.body[5] > 0.5;
+    let got = taken(&lab.moment());
+    assert!(!lies(&got));
+    mind.moment(&got).unwrap();
+    assert!(mind.brain.thresholds.is_empty(), "up, the brain keeps its own threshold");
+    // lying down, the brain lives at `sleep_calm`, once set
+    lab.act(&answers(&[("lie", "down")]), 0.0, 0.0);
+    let mut lay = 0;
+    for _ in 0..20 {
+        let got = taken(&lab.moment());
+        mind.moment(&got).unwrap();
+        lay += lies(&got) as usize;
+    }
+    assert!(lay > 5, "the body lay");
+    assert_eq!(mind.brain.thresholds, vec![calm], "lying, the brain lives at the calm threshold");
+    // up again, its own threshold back
+    lab.act(&answers(&[("lie", "up")]), 0.0, 0.0);
+    for _ in 0..5 {
+        let got = taken(&lab.moment());
+        mind.moment(&got).unwrap();
+    }
+    assert_eq!(mind.brain.thresholds, vec![calm, 0.0], "up, the brain's own threshold again");
+    // lying, then saved: the brain is saved at its own threshold
+    lab.act(&answers(&[("lie", "down")]), 0.0, 0.0);
+    for _ in 0..5 {
+        let got = taken(&lab.moment());
+        mind.moment(&got).unwrap();
+    }
+    mind.calm().unwrap();
+    assert_eq!(mind.brain.thresholds, vec![calm, 0.0, calm, 0.0], "before a save, its own threshold");
+    // the gene at 0 leaves the brain's own threshold
+    let mut own = self::mind(true);
+    own.gene.sleep_calm = 0.0;
+    own.brain.threshold = Some(0.0);
+    for _ in 0..5 {
+        let got = taken(&lab.moment());
+        own.moment(&got).unwrap();
+    }
+    assert!(own.brain.thresholds.is_empty());
+}
+
+#[test]
 fn the_rooms_clock_tells_the_moments_that_passed() {
     let lab = Lab::new(4);
     let first = lab.moment();
@@ -548,6 +598,13 @@ fn the_rooms_events_reach_the_mind_by_their_names() {
     }
     assert_eq!(with(&["ate", "treat", "landed", "hopped", "woke"]).events, vec![Event::Treat, Event::Hopped]);
     assert_eq!(with(&EVENT_NAMES).events.len(), read.len());
+    // the orienting reflex reads the events of `mind.orient.events`, with the id of their thing
+    let sudden: Vec<(String, i64)> =
+        EVENT_NAMES.iter().filter(|name| spec().orient.events.iter().any(|e| e == *name)).map(|name| (name.to_string(), 7)).collect();
+    assert_eq!(sudden.len(), spec().orient.events.len(), "the room tells every event the reflex reads");
+    assert_eq!(with(&EVENT_NAMES).sounds, sudden, "the sudden events in the room's order");
+    assert_eq!(with(&["hopped", "rang", "treat"]).sounds, vec![("rang".to_string(), 7)]);
+    assert!(with(&["hopped", "said", "heard"]).sounds.is_empty());
 
     // the room's own telling: a hop that took place, a treat and a stroke of the hand
     let lab = Lab::new(6);

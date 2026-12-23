@@ -49,7 +49,10 @@ would have done where the young one's own acts led.
 
 What the mother shows: eating when hungry and leaving food when fed, walking back to food seen
 earlier, begging at the empty bowl, lying down on the bed when tired, going to a new toy,
-carrying toys to the bed, calling when lonely, and answering a stroke. With the hand she shows
+carrying toys to the bed, pawing things (a hop at a thing within reach: the ball and the mouse
+kicked along her heading, the bell rung, the radio and the lamp switched, the lever pressed),
+calling when lonely, and answering a stroke. Where a kicked ball goes is the young one's to
+learn from its pay: she aims at nothing. With the hand she shows
 what its trust allows: backing away from a hand it does not trust, watching it from a distance,
 coming when called, bringing what it carries, seeking the hand when lonely. With a word she does what
 its memory of words shows. A low mood makes her stay and call, a high one makes her hop along.
@@ -194,6 +197,15 @@ spoken word arrives after it was begun and the eyes move on. After three such he
 wants the thing: the sense shows the kind until a thing of it is reached, and the mother's
 habit is to go to it and take what can be carried.
 
+A wanted kind draws the eyes. While a kind is wanted and a thing of it is known, the eyes rest
+on the nearest known thing of that kind, ahead of the brain's focus (spec `mind.recall.search`,
+the gene `search`). This is a born rule, and the battery's scene `fetched` is the evidence for
+it: a ball and a block in view, the word of one of them said, twelve askings a brain. With the
+eyes left to the focus, two schooled brains walk to a toy at every word and reach the named one
+first in 4 and 6 of the 12, the other one in 8 and 6. With the rule and no lesson more they
+reach the named one in 7 and 10 and the other one in 1 and 0. A call brings the first of them
+to the hand in 11 of 12 askings, against 9.
+
 **A call.** A word that holds neither a tape nor a name wants the hand.
 
 **A stop.** A word that comes with a fright holds a stop. A shouted word is a word and a fright
@@ -205,7 +217,8 @@ it.
 
 Whether Mochi stays depends on how deep the stop is bound and on how hungry it is. The
 battery's scene (`stopped`) puts food 1.8 m ahead and says the word on Mochi's way to it,
-eight times a case, and counts the metres moved in the 2.4 s after the word:
+eight times a case, and counts the metres moved in the 2.4 s after the word. The table is of
+an earlier schooled brain (g3); the newborn's own stop is in [The newborn](#the-newborn):
 
 | | A stop bound deep | A stop of one shout | A word never heard | No word |
 | --- | --- | --- | --- | --- |
@@ -224,6 +237,109 @@ the nursery, where every life holds words with tapes and names from its first mo
 `recall=False` leaves the sense at "nothing recalled", for a brain that has the pay of its
 treats alone to bind a word to an act. `python nursery/recall_check.py` checks the binding on
 scripted moments: a hop named as it happens, a turn, a take that took nothing, a late treat.
+
+### Quirks, likes and fancies
+
+What a word holds, a kind of toy holds as well (`quirk.py`, spec `mind.quirk`): a tape, a hold
+and a count of paid windows for each kind of toy and for the player's hand. The memory reads
+the word memory's history, binds with its rules and shows through its sense, so a brain that
+does what a word's tape shows does what a quirk's tape shows with no lesson of its own.
+
+Three things bind a quirk, each for the toy the eyes rest on within 1 m, or rested on in the
+1.2 seconds before (a treat is a thing, and it draws the eyes):
+
+- a treat with no word on the ear binds the trick of the last moments to the kind of that toy;
+- Mochi's own delight, a moment whose curiosity pay is 0.15 or more (a bell that rang, a mouse
+  that ran), binds with the smaller gain 0.35: one delight leaves the tape under what shows,
+  and a second one with the same trick makes the quirk;
+- a fright with no word on the ear binds a stop.
+
+When the eyes come to rest on a toy within 1 m whose kind holds a tape that shows, with no word
+on the ear, the sense shows the tape for its 2.4 seconds. A quirk that was followed with
+nothing after it fades as a followed word does, so a fad lasts while it delights or is treated.
+A quirk at the hand is how this Mochi greets its player. Nothing in the memory chooses an
+action: which toy a Mochi takes a quirk at, and which trick, follows from what it happened to
+do when the treat or the delight came.
+
+**Likes.** The taste for a kind of toy is born (`mind.traits.taste`) and moves through a life
+(spec `mind.liking`). A treat for a toy moves the taste for its kind toward 3 by 0.08 of the
+gap, a delight at it by 0.02, and a fright at it moves the taste toward 0.25 by 0.15. Each
+taste moves back toward the born one by 0.00002 of the gap a moment, so a liking that is not
+kept up passes within some hours of play. The taste is what a thing of the kind gives in
+curiosity.
+
+**A fancy.** A bored Mochi goes for the toy it likes best (spec `mind.fancy`): with boredom at
+0.6 or more, awake, its mouth empty, no word on the ear and nothing wanted, the best-liked kind
+among the toys it knows is wanted as a named kind is, once in 30 seconds at most. The page's
+cloud shows the toy it thinks of. Going there and taking the thing is the brain's, as with a
+word.
+
+In the battery's scene `quirk` a player treats one trick at a ball, with no word, in lives of a
+schooled brain. On later visits to the ball the taught call came in 15 of 21 rests at it,
+against 2 of 22 with the gene `quirks` off, and a taught lying down in 19 of 24 against 1 of
+22. In the scene `fads`, where nobody treats, Mochi's own delights left a quirk in 5 of 6
+lives of 4,000 moments, each at another toy (a mouse, a lamp, a bell). In the scene `fancy`
+(lives of 3,000 moments with six toys) the kind a Mochi was born liking best was its
+favourite at the end of 11 of 12 lives. The schooled brains walked to a fancied toy in none
+of their fancies in those lives: the mother of the nursery
+shows the way to a named kind, and her lessons hold too few fancies to teach the way to one.
+
+All three are born structures, each with a gene that leaves it out (`quirks`, `liking`,
+`fancy`). What they hold is lived. `python nursery/quirk_check.py` checks the binding and the
+showing of a quirk on scripted moments, and `bridge.py --check` holds lines for a treat and a
+sharp sound at a ball, for a fancy, and for the eyes of a Mochi that wants a block.
+
+### The newborn
+
+A new Mochi in the page starts from one schooled brain, with traits, a look and a voice drawn
+from its own seed. Two brains were schooled from new for it, 24 lives a round for four rounds,
+the mother leading each life in all of its moments, then in half, a quarter and none, with
+pawing in her lessons and the lie slot drawn at `lie_heat` (`mind.posture`). One brain was
+composed with an observer region of 64 neurons (`observers: [64]`, the area `observer_0` of the
+brain view), the other without. The page ships the observed brain. The battery, six trials a
+scene, each brain living alone and learning as it does in the page:
+
+| scene | observed (the newborn) | plain |
+| --- | --- | --- |
+| hungry, eats | 6 of 6 | 6 of 6 |
+| tired, lies down on the bed | 6 of 6 | 6 of 6 |
+| a new ball in the room, reached | 4 of 6 | 5 of 6 |
+| a hand it trusts little (0.1), touched | 0 of 6 | 6 of 6 |
+| called at a trust of 0.9, came | 6 of 6 | 4 of 6 |
+| a deep stop while hungry, share of moments it stayed | 1.0 | 0.39 |
+| a day of 3,000 moments: hops, toys taken, metres walked | 76, 33, 96 | 23, 10, 94 |
+| a day: share of moments hungry | 0.0 | 0.37 |
+| an animal's day of 9,000 moments: mean sleep, in moments | 43 and 50 | 93 and 97 |
+| moments until it first came to the hand | 185 | 51 |
+
+The plain brain sleeps longer, comes to the hand sooner and finds a new toy more often. The
+observed brain keeps itself fed, obeys a stop, comes when called and keeps away from a hand it
+does not trust.
+
+**Sleep.** A schooled brain lives at the arousal threshold 0, so every moment is roused: it
+draws its answers and learns from the moment's outcome. The learning of each moment broke a
+lying within a few moments, also with every learning rate of the brain at zero, and the same
+brains with no learning at all lay in bouts of 39 to 67 moments. While the body lies the mind
+now sets the brain's threshold to `calm` (`mind.sleep`, 1.0), where each moment is calm in its
+routine: answered greedily, with nothing learned. A full surprise still rouses it. In the
+battery's animal day the two brains lay in bouts of 4 to 14 moments on average before, and of
+43 to 97 with the rule, never while rested. A gene of the mind (`sleep_calm`).
+
+**Paws.** Both brains paw the things of the room: in lives of 3,000 moments they hopped at
+things 70 to 178 times, switched the radio and the lamp, rang the bell, set the mouse running
+and kicked the ball up to 26 m. In the battery's scene `aim` a treat follows a kick that sends
+the ball past the bowl. In lives of 6,000 moments the observed brain sent 5 of 50 kicks past
+the bowl with treats and 9 of 64 without them: the way to the plate is not learned in a life
+of that length.
+
+**Ways of its own.** Six lives of one schooled brain of an earlier round, each 60,000 moments
+(100 minutes) alone with its learning on, were then read side by side in the battery's scene
+`ways` (`nursery/ways.py`): the same rooms, each twice with other chance. Two readings of one
+brain lie apart by what chance moves; the lived brains lie 1.10 to 1.95 times as far apart as
+that, 1.44 times in the mean. One of them turns left in 0.71 of its moments where the others
+turn left in 0.27, and walks 30 m in a thousand moments where they walk 49. Three speak more
+often than the rest, one takes things 2.7 times as often. The brain they
+started from lies 1.11 to 1.87 times chance from them.
 
 ### A living pet in the page's room
 

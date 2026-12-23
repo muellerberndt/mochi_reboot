@@ -194,6 +194,7 @@ pub fn sensed(buffers: &Buffers, last: Option<f64>) -> Answer<Sensed> {
             return Err("a thing in view has no kind of the contract or a value that is no number".to_string());
         }
         seen.push(Seen {
+            id: row[0] as i64,
             kind: kind as usize,
             place: to_mind([row[SEEN_X] as f64, row[SEEN_Z] as f64]),
             look: floats(&row[SEEN_LOOK..SEEN_LOOK + READINGS]),
@@ -214,12 +215,16 @@ pub fn sensed(buffers: &Buffers, last: Option<f64>) -> Answer<Sensed> {
     if buffers.events.iter().any(|v| !v.is_finite()) {
         return Err("an event holds a value that is no number".to_string());
     }
-    let mut events = Vec::new();
+    let (mut events, mut sounds) = (Vec::new(), Vec::new());
     for event in buffers.events.chunks_exact(EVENT_FLOATS) {
         if !(event[0] >= 0.0 && (event[0] as usize) < EVENT_NAMES.len()) {
             return Err("a moment names an event the room has none of".to_string());
         }
-        events.extend(Event::named(EVENT_NAMES[event[0] as usize]));
+        let name = EVENT_NAMES[event[0] as usize];
+        events.extend(Event::named(name));
+        if s.orient.events.iter().any(|sudden| sudden == name) {
+            sounds.push((name.to_string(), event[1] as i64));
+        }
     }
 
     // the room's moments since the last one it gave: more than one where the mind was slow
@@ -244,6 +249,7 @@ pub fn sensed(buffers: &Buffers, last: Option<f64>) -> Answer<Sensed> {
             hit: pay[4] as f64,
         },
         events,
+        sounds,
         head: f[AT_HEAD] as f64,
         raw_needs: floats(&f[AT_RAW_NEEDS..AT_RAW_NEEDS + RAW_NEEDS]),
         passed,
@@ -289,8 +295,12 @@ fn place_json(place: [f64; 2]) -> Value {
 /// (`attended`), `mode`, and what the mind tells of its heart and of its memory of heard words:
 /// `mood`, `trust`, `fright` and `recall` with `acts` (the answer the tape shows, by the slot's
 /// number), `wanted` (a kind), `word` (whether a word is on) and `event` (`bound`, `stopped`,
-/// `faded` or `named` at the moment the memory did so), and `shown`, the kind the hand shows
-/// at this moment. With `born` it tells what this Mochi was born with (`Traits::told`).
+/// `faded` or `named` at the moment the memory did so), `quirk` (null with the genes off, else
+/// `kind`, the kind whose quirk shows, `event`, `bound`, `own`, `stopped` or `faded` at the
+/// moment the memory of quirks did so, and `at`, the kind it did it to), `shown`, the kind the
+/// hand shows at this moment, and `fancied`, the kind its liking made it want at this moment.
+/// With `born` it tells what this Mochi was born with (`Traits::told`) and `likes`, the taste
+/// for each kind of toy as it stands, at 4 decimals.
 pub fn view_json<B: BrainPort, C: Chance>(mind: &Mind<B, C>, lit: &[bool], surprise: [f64; 2], born: bool) -> String {
     let view = &mind.view;
     let (thing, focused) = mind.attended;
@@ -351,13 +361,29 @@ pub fn view_json<B: BrainPort, C: Chance>(mind: &Mind<B, C>, lit: &[bool], surpr
             "word": view.recall.word,
             "event": view.event.map(|did| did.name()),
         },
+        "quirk": match view.quirk {
+            None => Value::Null,
+            Some(quirk) => json!({
+                "kind": quirk.kind,
+                "event": quirk.event.map(|did| did.name()),
+                "at": quirk.at,
+            }),
+        },
         "shown": view.shown,
+        "fancied": view.fancied,
+        "orient": view.orient,
     });
     if let Some(fright) = view.pay.fright {
         out["pay"]["fright"] = json!(fright);
     }
     if born {
         out["born"] = mind.traits.told();
+        let mut likes = serde_json::Map::new();
+        let s = spec();
+        for (name, kind) in s.traits.tasted_names.iter().zip(&s.traits.tasted) {
+            likes.insert(name.clone(), json!(rounded(mind.taste[*kind], 4)));
+        }
+        out["likes"] = Value::Object(likes);
     }
     if let (Some(what), Some(code)) = (view.said, &mind.saying) {
         // the sound in the brain's form, turned into the form the voice takes

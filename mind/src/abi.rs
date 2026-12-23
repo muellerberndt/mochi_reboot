@@ -24,16 +24,21 @@
 //! brain the exported module is built on.
 
 use crate::brain::{Answer, BrainPort};
+use crate::brainview::BrainReading;
 use crate::chance::Seeded;
 use crate::mind::Mind;
 use crate::placeholder::PlaceholderBrain;
-use crate::room::{clock, sensed, view_json, Buffers, HANDED};
+use crate::room::{clock, sensed, to_mind, view_json, Buffers, HANDED};
 use crate::state::is_save;
 use crate::traits::Traits;
 use std::alloc::{alloc, dealloc, Layout};
 
-/// The brain behind the exported module: a placeholder. A module built on it is not a pet.
+/// The brain behind the exported module: a placeholder, which is not a pet; with the feature
+/// `core`, the Cadence core, whose newborn is the bytes the page ships (`mind_born`).
+#[cfg(not(feature = "core"))]
 pub type ModuleBrain = PlaceholderBrain;
+#[cfg(feature = "core")]
+pub type ModuleBrain = crate::core_brain::CoreBrain;
 
 /// Floats `mind_answer` writes: the six slot answers, the bearing the head turns to, the
 /// curiosity pay.
@@ -59,6 +64,15 @@ impl Newborn for PlaceholderBrain {
     }
 }
 
+#[cfg(feature = "core")]
+impl Newborn for crate::core_brain::CoreBrain {
+    /// The module carries no brain of its own: `mind_new` gives 0 and the page sends the
+    /// bytes of its `newborn.brain` to `mind_born`.
+    fn newborn(_seed: u32) -> Option<Self> {
+        None
+    }
+}
+
 /// A mind and the answer of its last moment.
 pub struct Pet<B: BrainPort> {
     pub mind: Mind<B, Seeded>,
@@ -73,11 +87,25 @@ pub struct Pet<B: BrainPort> {
     /// tells what the Mochi was born with.
     moments: u64,
     tells: bool,
+    /// The brain view's reading (`crate::brainview`), made at the first moment, and what it
+    /// read of the last moment.
+    reading: Option<BrainReading>,
+    brain_view: Option<String>,
 }
 
 impl<B: BrainPort> Pet<B> {
     fn around(mind: Mind<B, Seeded>) -> Self {
-        Pet { mind, answer: None, lit: Vec::new(), surprise: [0.0; 2], time: None, moments: 0, tells: false }
+        Pet {
+            mind,
+            answer: None,
+            lit: Vec::new(),
+            surprise: [0.0; 2],
+            time: None,
+            moments: 0,
+            tells: false,
+            reading: None,
+            brain_view: None,
+        }
     }
 
     /// A mind around a brain, born from a seed: its call, its draws and its traits are the
@@ -114,9 +142,27 @@ impl<B: BrainPort> Pet<B> {
         Ok(self.mind.hear(&code))
     }
 
+    /// An utterance's code with the key of its spoken take (`voice/KEYS.md`); a key that is
+    /// empty or no whole number of frames is passed over and the code heard alone.
+    pub fn hear_take(&mut self, code: &[f32], key: &[f32]) -> Answer<bool> {
+        if code.len() != self.mind.repertoire.width || code.iter().any(|v| !v.is_finite()) {
+            return Err(format!("a code of the ear holds {} numbers", self.mind.repertoire.width));
+        }
+        let code: Vec<f64> = code.iter().map(|v| *v as f64).collect();
+        Ok(self.mind.hear_take(&code, Some(key)))
+    }
+
     /// A sharp sound reaches it, as a shout is: a fright with no hand in it, at the next moment.
     pub fn scold(&mut self) {
         self.mind.scold();
+    }
+
+    /// The player's hand knocks on the floor at a place of the room's floor (`x`, `z`, as the
+    /// room's buffers give places); a place that is no number is passed over.
+    pub fn knock(&mut self, x: f64, z: f64) {
+        if x.is_finite() && z.is_finite() {
+            self.mind.knock(to_mind([x, z]));
+        }
     }
 
     /// Sets genes of the mind from JSON: an object of gene names and values (`Genes::given`),
@@ -151,6 +197,14 @@ impl<B: BrainPort> Pet<B> {
         let told = self.mind.brain.view_surprise().unwrap_or(0.0);
         self.surprise = [told, self.surprise[1] + USUAL * (told - self.surprise[1])];
         self.lit = sensed.lit;
+        if self.reading.is_none() {
+            let (populations, senses) = self.mind.brain.view_regions();
+            self.reading = Some(BrainReading::new(&populations, &senses));
+        }
+        self.brain_view = match (self.reading.as_mut(), self.mind.brain.view_neural()) {
+            (Some(reading), Some(neural)) if !reading.is_empty() => Some(reading.read(&neural).to_string()),
+            _ => None,
+        };
         self.tells = self.moments % BORN_EVERY == 0;
         self.moments += 1;
         Ok(())
@@ -164,7 +218,12 @@ impl<B: BrainPort> Pet<B> {
 
     /// The mind's view of the last moment for the page, as JSON.
     pub fn view(&self) -> String {
-        view_json(&self.mind, &self.lit, self.surprise, self.tells)
+        let view = view_json(&self.mind, &self.lit, self.surprise, self.tells);
+        match (&self.brain_view, view.strip_suffix('}')) {
+            // the view is one JSON object: the brain's reading joins it as its last field
+            (Some(brain), Some(open)) => format!("{open},\"brain\":{brain}}}"),
+            _ => view,
+        }
     }
 
     /// The mind and its brain as bytes.
@@ -309,6 +368,26 @@ pub unsafe extern "C" fn mind_hear(m: *mut Pet<ModuleBrain>, code: *const f32, c
     }
 }
 
+/// An utterance reaches the ear with the key of its spoken take (`voice/KEYS.md`, the voice
+/// module's `ear_key`): the `count` numbers of its code and the `key_count` numbers of its key,
+/// whole frames of 26. A code of another length is passed over; a key that is empty or no whole
+/// number of frames leaves the code heard alone.
+///
+/// # Safety
+/// `code` points at `count` readable floats and `key` at `key_count`.
+#[no_mangle]
+pub unsafe extern "C" fn mind_hear_key(
+    m: *mut Pet<ModuleBrain>,
+    code: *const f32,
+    count: usize,
+    key: *const f32,
+    key_count: usize,
+) {
+    if let Some(pet) = pet(m) {
+        let _ = pet.hear_take(slice(code, count), slice(key, key_count));
+    }
+}
+
 /// A sharp sound reaches the ear, as a shout is: a fright with no hand in it at the next
 /// moment, at most one fright in the contract's `every` moments. An utterance that is a sharp
 /// sound is told with `mind_hear` and then with this.
@@ -316,6 +395,15 @@ pub unsafe extern "C" fn mind_hear(m: *mut Pet<ModuleBrain>, code: *const f32, c
 pub extern "C" fn mind_scold(m: *mut Pet<ModuleBrain>) {
     if let Some(pet) = pet(m) {
         pet.scold();
+    }
+}
+
+/// The player's hand knocks on the floor at the place `x`, `z` of the room's floor: something
+/// sudden the orienting reflex reads at the next moment (gene `orient`).
+#[no_mangle]
+pub extern "C" fn mind_knock(m: *mut Pet<ModuleBrain>, x: f32, z: f32) {
+    if let Some(pet) = pet(m) {
+        pet.knock(x as f64, z as f64);
     }
 }
 

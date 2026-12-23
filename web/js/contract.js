@@ -17,13 +17,22 @@ export const KINDS = [
 ];
 /** A kind as its name, from a name or from its index in the contract's list. */
 export const kindName = kind => (typeof kind === 'number' ? KINDS[kind] || 'other' : KINDS.includes(kind) ? kind : 'other');
-// the kinds the toy box offers; the hand, the light dot and the treat have their own tools
-export const TOYBOX = ['ball', 'block', 'box', 'ramp', 'bell', 'mouse', 'bed', 'bowl', 'food', 'lamp', 'lever', 'radio'];
+// the toys the toy box offers: kinds, and `string`; the hand, the light dot and the treat have their own tools
+export const TOYBOX = ['ball', 'string', 'block', 'box', 'ramp', 'bell', 'mouse', 'bed', 'bowl', 'food', 'lamp', 'lever', 'radio'];
 export const KIND_NAMES = {
   food: 'Food', bowl: 'Bowl', bed: 'Bed', ball: 'Ball', block: 'Block', box: 'Box', ramp: 'Ramp', bell: 'Bell',
   mouse: 'Wind-up mouse', lamp: 'Lamp', lever: 'Food lever', radio: 'Radio', hand: 'Hand', light: 'Light dot',
-  treat: 'Treat', other: 'Thing',
+  treat: 'Treat', other: 'Thing', string: 'String',
 };
+// A toy of the toy box that is a thing of a kind with more to it, named apart from the kinds: the string is a
+// pom-pom on a string, a ball of 10 cm to the senses, and `add` ties a string of the room's usual length to it.
+// The page holds a string's end STRING.hold above the floor.
+export const TOY_THINGS = { string: { kind: 'ball', extent: [0.1, 0.1, 0.1], add: { string: true } } };
+export const STRING = { hold: 0.55 };
+/** The kind of thing a toy of the toy box is. */
+export const toyKind = toy => (TOY_THINGS[toy] ? TOY_THINGS[toy].kind : toy);
+/** The size in metres of a toy of the toy box at its stock size. */
+export const toyExtent = toy => (TOY_THINGS[toy] ? TOY_THINGS[toy].extent : NATURAL[toy] || NATURAL.other);
 
 export const NEEDS = ['hunger', 'tiredness', 'boredom', 'loneliness', 'pain'];
 export const NEED_NAMES = ['Hunger', 'Tiredness', 'Boredom', 'Loneliness', 'Pain'];
@@ -50,6 +59,9 @@ export const LOUD = 2.0;                                     // a sharp sound: t
 //             room is sent as {pos: null}, as the light dot is sent as {at: null}.
 //   state     One number: a lamp or a radio on (1) or off (0), a mouse running, a bell ringing, a
 //             lever that was pressed a moment ago.
+//   tether    A ball on a string has `tether`, the middle of the string's end, and `string`, the
+//             string's length in metres from that end to the ball's surface. The string ties to the
+//             ball's middle: it is drawn to the point of the ball's surface toward the end.
 export const HAND = { radius: 0.06, hover: 0.3 };            // `hover`: how high the middle of a hand that only looks is held
 
 // A player message is one JSON object with one key, the message's name: {"treat": {}}.
@@ -123,10 +135,10 @@ function shapeReadings(form, e) {
  */
 export function lookFromColour(colour, kind, extent) {
   const angle = colour.h * 2 * Math.PI, sat = clamp01(colour.s);
-  const e = extent || NATURAL[kind] || NATURAL.other;
+  const e = extent || toyExtent(kind);
   return [
     0.5 + 0.5 * sat * Math.sin(angle), 0.5 + 0.5 * sat * Math.cos(angle), clamp01(colour.l),
-    ...shapeReadings(FORM[kind] || 'cuboid', e),
+    ...shapeReadings(FORM[toyKind(kind)] || 'cuboid', e),
   ].map(cut4);
 }
 /** The look of a stock thing of a kind. */
@@ -143,9 +155,9 @@ export function thingExtent(thing) {
   const s = thing.scale;
   return s && s.length >= 3 ? s : NATURAL[thing.kind] || NATURAL.other;
 }
-/** The `scale` to send for a new toy of a kind at a size factor (1 is the stock size). */
+/** The `scale` to send for a new toy of the toy box at a size factor (1 is the stock size). */
 export function scaleForNew(kind, factor) {
-  return (NATURAL[kind] || NATURAL.other).map(v => cut4(v * factor));
+  return toyExtent(kind).map(v => cut4(v * factor));
 }
 
 /** A flag of the scene (lying, air, speaking, held, down) as a number from 0 to 1. */

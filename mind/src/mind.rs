@@ -32,6 +32,21 @@
 //! is the first of them): the start is a born reflex of the body and no answer of the brain.
 //! A fright within the pay window of a word on the ear binds a stop to the word (see `recall`).
 //!
+//! Quirks. A treat with no word on the ear, a moment of its own delight (a curiosity pay of the
+//! contract's `delight` or more) and a fright with no word on the ear bind to the kind of the
+//! toy the eyes rest on within the quirk's `range`, or rested on within the last `name_before`
+//! moments (see `quirk`). The quirk of the toy the eyes come to rest on shows through the sense
+//! `recall` where no word is on the ear.
+//!
+//! Liking. A treat for a toy moves the taste for its kind toward `most` by `treat` of the gap,
+//! a delight by `delight`, and a fright moves it toward `least` by `fright`; at every moment
+//! each taste moves back toward the one it was born with by `back` of the gap (the contract's
+//! `mind.liking`). A bored Mochi, awake, with nothing in its mouth, no word on the ear and
+//! nothing wanted, `every` moments or more after its last fancy, wants the kind of toy it likes
+//! best among those it knows a thing of and has none of within reach, as a word wants a named
+//! kind (`mind.fancy`). While a kind is wanted and a thing of it is known, the eyes rest on the
+//! nearest thing of that kind, ahead of the brain's focus, and the head turns to it (`search`).
+//!
 //! The ear holds an utterance for `ear_hold` moments and its fading echo for `ear_echo` more.
 //! A word excites it: while the word or the louder half of its echo is on the ear, the answers
 //! are drawn at `word_heat` times the choice's temperature, and the arousal is held at `rouse`
@@ -67,11 +82,13 @@ use crate::coding::{
     UNIT_WIDTH,
 };
 use crate::num::{atan2, clip, cos, distance, dot, exp, norm, py_sum, round_half_even, sin, TAU};
-use crate::recall::{layout, Answers, Did, Recall, Shown};
+use crate::quirk::{is_toy, QuirkDid};
+use crate::recall::{layout, Answers, Did, Recall, Shown, Wanted};
 use crate::repertoire::Repertoire;
 use crate::spec::{spec, Table, BODY, BOREDOM, NEEDS, RAW_NEEDS, RAYS, READINGS, SINCE, SLOTS, TOUCH};
 use crate::traits::Traits;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Fields of the tuned gaze: the bearing of the thing the eyes rest on, its distance, the
 /// head's turn, then whether the focus chose the thing and whether it is in view.
@@ -131,6 +148,8 @@ pub struct Genes {
     pub ear_gain: f64,
     /// Times the choice's temperature while a word is on the ear.
     pub word_heat: f64,
+    /// Times the choice's temperature for the lie slot where the brain draws its answers.
+    pub lie_heat: f64,
     /// The arousal a word on the ear holds the brain at.
     pub rouse: f64,
     /// Moments an utterance of its own lasts.
@@ -143,8 +162,20 @@ pub struct Genes {
     pub heart: bool,
     /// The memory of heard words shows what was paid after a word.
     pub recall: bool,
+    /// The memory of quirks shows what was paid at a kind of toy (with the gene `recall`).
+    pub quirks: bool,
+    /// The tastes move with what a toy brought.
+    pub liking: bool,
+    /// A bored Mochi wants the toy it likes best.
+    pub fancy: bool,
+    /// A kind a word or a fancy wants draws the eyes to the nearest known thing of it.
+    pub search: bool,
+    /// Something sudden takes the head and the eyes (`mind.orient`).
+    pub orient: bool,
     /// The chance an utterance with no word for the moment is a word.
     pub recite: f64,
+    /// The arousal threshold the brain lives at while the body lies; 0 for its own.
+    pub sleep_calm: f64,
     /// Moments between two rests while asleep; 0 for no rest.
     pub rest_every: i64,
     /// The brain's recall consolidation in this life (lessons of paid acts at paid moments and
@@ -173,13 +204,20 @@ impl Genes {
             ear_echo: s.ear.echo,
             ear_gain: s.ear.gain,
             word_heat: s.ear.heat,
+            lie_heat: s.lie_heat,
             rouse: s.ear.rouse,
             voice_hold: s.voice_hold,
             voice_gap: s.voice_gap,
             repertoire: true,
             heart: true,
             recall: true,
+            quirks: true,
+            liking: true,
+            fancy: true,
+            search: s.recall.search,
+            orient: true,
             recite: s.recite,
+            sleep_calm: s.sleep_calm,
             rest_every: s.rest_every,
             consolidation: Some(s.consolidation),
             startle: s.fright.startle,
@@ -190,8 +228,8 @@ impl Genes {
     }
 
     /// These genes with those the JSON object `given` names put in their place, as the
-    /// reference takes genes by name: yes or no for `ring`, `repertoire`, `heart` and
-    /// `recall`, a whole number for a count of moments, "all" or "player" for `taught_by`, a
+    /// reference takes genes by name: yes or no for `ring`, `repertoire`, `heart`, `recall`,
+    /// `quirks`, `liking`, `fancy` and `search`, a whole number for a count of moments, "all" or "player" for `taught_by`, a
     /// number or null for `consolidation`, a number for every other gene. A name that is no
     /// gene is refused, as the reference refuses it, and so is a value of another kind.
     pub fn given(&self, given: &Value) -> Answer<Genes> {
@@ -210,13 +248,20 @@ impl Genes {
                 "ear_echo" => gene.ear_echo = whole()?,
                 "ear_gain" => gene.ear_gain = number()?,
                 "word_heat" => gene.word_heat = number()?,
+                "lie_heat" => gene.lie_heat = number()?,
                 "rouse" => gene.rouse = number()?,
                 "voice_hold" => gene.voice_hold = whole()?,
                 "voice_gap" => gene.voice_gap = whole()?,
                 "repertoire" => gene.repertoire = flag()?,
                 "heart" => gene.heart = flag()?,
                 "recall" => gene.recall = flag()?,
+                "quirks" => gene.quirks = flag()?,
+                "liking" => gene.liking = flag()?,
+                "fancy" => gene.fancy = flag()?,
+                "search" => gene.search = flag()?,
+                "orient" => gene.orient = flag()?,
                 "recite" => gene.recite = number()?,
+                "sleep_calm" => gene.sleep_calm = number()?,
                 "rest_every" => gene.rest_every = whole()?,
                 "consolidation" => gene.consolidation = if value.is_null() { None } else { Some(number()?) },
                 "startle" => gene.startle = whole()?,
@@ -237,6 +282,8 @@ impl Genes {
 /// One thing in view, as the room's eye reports it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Seen {
+    /// The room's id of the thing.
+    pub id: i64,
     pub kind: usize,
     /// The place in the map's plane.
     pub place: [f64; 2],
@@ -292,6 +339,26 @@ impl Event {
     }
 }
 
+/// What holds the head after something sudden (`mind.orient`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Orient {
+    /// Where it was, in the map's plane.
+    pub place: [f64; 2],
+    /// Moments left.
+    pub left: i64,
+    /// What it was: a room event's name, `word` or `knock`.
+    pub why: String,
+}
+
+/// What reached the mind between two moments that the orienting reflex reads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Called {
+    /// An utterance on the ear.
+    Word,
+    /// The player's hand knocked on the floor at a place of the map's plane.
+    Knock([f64; 2]),
+}
+
 /// What the room gives the mind at one moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sensed {
@@ -308,6 +375,10 @@ pub struct Sensed {
     pub pay: RoomPay,
     /// The room's events since the last moment that the mind reads, in the room's order.
     pub events: Vec<Event>,
+    /// The room's events since the last moment that the orienting reflex reads
+    /// (`mind.orient.events`), in the room's order: the event's name and the id of the thing
+    /// it came from.
+    pub sounds: Vec<(String, i64)>,
     /// The head's turn from the body's heading, in radians, positive as a bearing is.
     pub head: f64,
     /// The five needs as plain values from 0 to 1.
@@ -409,6 +480,15 @@ impl What {
     }
 }
 
+/// What the memory of quirks shows of the last moment: the kind whose quirk shows, what the
+/// memory did since the last moment, and the kind it did it to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct QuirkView {
+    pub kind: Option<usize>,
+    pub event: Option<QuirkDid>,
+    pub at: Option<usize>,
+}
+
 /// What the mind shows of the last moment.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct View {
@@ -428,8 +508,15 @@ pub struct View {
     /// moment.
     pub recall: Shown,
     pub event: Option<Did>,
+    /// The memory of quirks, None with the gene `quirks` or `recall` off.
+    pub quirk: Option<QuirkView>,
     /// The kind the hand shows at this moment.
     pub shown: Option<usize>,
+    /// The kind its liking made it want at this moment.
+    pub fancied: Option<usize>,
+    /// What took the head at this moment (`mind.orient`): a room event's name, `word`,
+    /// `knock` or `new`.
+    pub orient: Option<String>,
     pub resting: bool,
     pub at: [f64; 2],
     pub heading: f64,
@@ -447,7 +534,8 @@ pub struct Mind<B: BrainPort, C: Chance> {
     pub gene: Genes,
     /// What this Mochi was born with.
     pub traits: Traits,
-    /// Times the curiosity a thing of each kind gives, by the kind's number.
+    /// Times the curiosity a thing of each kind gives, by the kind's number: the born taste,
+    /// moved by what it came to like.
     pub taste: Vec<f64>,
     pub brain: B,
     /// The seed its call and its draws came from; 0 for a mind made on given draws.
@@ -492,6 +580,12 @@ pub struct Mind<B: BrainPort, C: Chance> {
     pub saying: Option<Vec<f64>>,
     /// A sampled action awaits its outcome.
     pub pending: bool,
+    /// The body lies, as the moment's senses report it.
+    pub lying: bool,
+    /// The brain lives at the threshold `sleep_calm` while the body lies.
+    pub calmed: bool,
+    /// The brain's own arousal threshold, read when it is first changed.
+    pub threshold: Option<f64>,
     pub asleep_for: i64,
     /// The map's things in the body's frame.
     pub things: Vec<Thing>,
@@ -500,6 +594,25 @@ pub struct Mind<B: BrainPort, C: Chance> {
     pub own: Vec<i64>,
     /// The thing the eyes rest on (a place in `things`); whether the focus chose it.
     pub attended: (Option<usize>, bool),
+    /// Whether a wanted kind drew the eyes to the thing they rest on.
+    pub sought: bool,
+    /// The toy (or the hand) the eyes last rested on within the quirk's range: its kind, how
+    /// far it lay, and the moments since.
+    pub toy: Option<(usize, f64, i64)>,
+    /// Moments since its liking last made it want a toy, and the kind it made it want at this
+    /// moment.
+    pub since_fancy: i64,
+    pub fancied: Option<usize>,
+    /// The room's id of each thing the eyes saw, and where they saw it last.
+    pub seen_at: BTreeMap<i64, [f64; 2]>,
+    /// How much each source of a sudden thing has worn off, by the source's name.
+    pub habit: BTreeMap<String, f64>,
+    /// What holds the head (`mind.orient`): where, the moments left, and what it was.
+    pub orient: Option<Orient>,
+    /// What took the head at this moment, for the view.
+    pub oriented: Option<String>,
+    /// What the ear and the hand brought since the last moment.
+    pub called: Vec<Called>,
     /// The kind the hand last showed, and the moments since.
     pub pointed: Option<(usize, i64)>,
     pub view: View,
@@ -588,7 +701,10 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         }
         let cool = brain.temperature();
         let pending = brain.pending();
+        Self::posture(&mut brain, &gene)?;
         let trust = (s.trust.start * traits.bold).min(1.0);
+        let mut recall = Recall::new(0);
+        recall.quirk_on = gene.quirks && gene.recall;
         Ok(Mind {
             gene,
             traits,
@@ -599,7 +715,7 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             chance: own,
             call,
             repertoire,
-            recall: Recall::new(0),
+            recall,
             mood: s.mood.start,
             trust,
             hand_at: None,
@@ -616,10 +732,22 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             hot: false,
             saying: None,
             pending,
+            lying: false,
+            calmed: false,
+            threshold: None,
             asleep_for: 0,
             things: Vec::new(),
             own: vec![0; SLOTS],
             attended: (None, false),
+            sought: false,
+            toy: None,
+            since_fancy: s.fancy.every,
+            fancied: None,
+            seen_at: BTreeMap::new(),
+            habit: BTreeMap::new(),
+            orient: None,
+            oriented: None,
+            called: Vec::new(),
             pointed: None,
             view: View::default(),
             moments: 0,
@@ -638,10 +766,29 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         }
     }
 
+    /// The lie slot drawn at `lie_heat` times the temperature of the other slots where the
+    /// brain draws its answers (`mind.posture`); at 1 the brain's own temperatures.
+    fn posture(brain: &mut B, gene: &Genes) -> Answer<()> {
+        let s = spec();
+        let factors = (gene.lie_heat != 1.0).then(|| {
+            let mut each = vec![1.0; s.slots.len()];
+            each[s.lie_slot] = gene.lie_heat;
+            each
+        });
+        brain.set_slot_heat(factors).map_err(|e| format!("lie_heat: {e}"))
+    }
+
     /// Gives the mind other genes, as a mind made with them has them: the brain's recall
-    /// consolidation is set as at the mind's making.
+    /// consolidation and the lie slot's temperature are set as at the mind's making.
     pub fn set_genes(&mut self, gene: Genes) -> Answer<()> {
         Self::consolidate(&mut self.brain, &gene)?;
+        Self::posture(&mut self.brain, &gene)?;
+        // a memory of quirks the genes turn off keeps what it holds and shows nothing
+        let quirks = gene.quirks && gene.recall;
+        if !quirks {
+            self.recall.quirk.window = None;
+        }
+        self.recall.quirk_on = quirks;
         self.gene = gene;
         Ok(())
     }
@@ -654,9 +801,16 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
     /// An utterance reaches the ear: the code the ear gives. Gives whether it was taken up as
     /// a word at this hearing. The room is told of the voice by the caller.
     pub fn hear(&mut self, code: &[f64]) -> bool {
+        self.hear_take(code, None)
+    }
+
+    /// An utterance reaches the ear with the key of the spoken take where the ear gives one
+    /// (`voice/KEYS.md`): the repertoire compares a spoken take by its key first.
+    pub fn hear_take(&mut self, code: &[f64], key: Option<&[f32]>) -> bool {
         let heard = adapted(code);
         self.heard = Some((heard.clone(), 0));
-        let taken = self.gene.repertoire && self.repertoire.hear(&heard, &mut self.recall);
+        self.called.push(Called::Word);
+        let taken = self.gene.repertoire && self.repertoire.hear_take(&heard, key, &mut self.recall);
         if self.gene.repertoire && self.gene.recall {
             let arrive = spec().recall.arrive;
             let near: Vec<usize> = self.things.iter().filter(|t| t.distance <= arrive).map(|t| t.kind).collect();
@@ -716,8 +870,17 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         let s = spec();
         let has = |event: Event| sensed.events.contains(&event);
         self.recall.happened(&sensed.events);
+        // a word on the ear takes the treat or the fright
+        let worded = self.recall.window.is_some();
+        let (toy, far) = self.toy_now();
         if has(Event::Treat) && self.gene.recall {
             self.recall.treat();
+            if self.recall.quirk_on && !worded {
+                self.recall.quirk.treat(toy, far, &self.recall.past, &self.recall.rule);
+            }
+        }
+        if has(Event::Treat) {
+            self.like(s.liking.treat, s.liking.most);
         }
         let hand = sensed.seen.iter().find(|seen| seen.kind == layout().hand);
         self.since_fright += 1;
@@ -751,12 +914,16 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         }
         let mut total = total;
         if fright {
+            self.like(s.liking.fright, s.liking.least);
             self.since_fright = 0;
             self.startled = round_half_even(self.gene.startle as f64 * self.traits.jumpy) as i64;
             total += s.fright.pay;
             if self.gene.recall {
                 // the word on the ear holds a stop from here on
                 self.recall.fright();
+                if self.recall.quirk_on && !worded {
+                    self.recall.quirk.fright(toy, far, &self.recall.past, &self.recall.rule);
+                }
             }
         }
         if !self.gene.heart {
@@ -825,13 +992,32 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         Ok(())
     }
 
-    /// The choice back at its own temperature (before the brain is saved).
+    /// While the body lies the brain lives at the arousal threshold `sleep_calm`, and at its
+    /// own threshold again when the body is up (`Mind._sleep_calm`): above the arousal it
+    /// reaches, each moment is calm in its routine, answered greedily with nothing learned, so
+    /// a lying its answers keep is kept. 0 leaves the brain's own threshold at every moment.
+    fn sleep_calm(&mut self, lying: bool) -> Answer<()> {
+        let calm = self.gene.sleep_calm;
+        if calm <= 0.0 || lying == self.calmed {
+            return Ok(());
+        }
+        let Some(own) = self.threshold.or_else(|| self.brain.threshold()) else {
+            return Ok(());  // a brain with no arousal
+        };
+        self.threshold = Some(own);
+        self.brain.set_threshold(if lying { calm } else { own })?;
+        self.calmed = lying;
+        Ok(())
+    }
+
+    /// The choice back at its own temperature and the arousal at its own threshold (before the
+    /// brain is saved).
     pub fn calm(&mut self) -> Answer<()> {
         if self.hot {
             self.brain.retune(self.cool)?;
             self.hot = false;
         }
-        Ok(())
+        self.sleep_calm(false)
     }
 
     /// What a spoken answer says at this moment, and what it is: `paid`, `word`, `call`, or
@@ -857,6 +1043,87 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             return Ok((Some(word), Some(What::Word)));
         }
         Ok((Some(self.call.clone()), Some(What::Call)))
+    }
+
+    // -- the toy, the liking and the fancy
+
+    /// The kind of the thing the eyes rest on and how far it lies, (None, 0) for none.
+    pub fn rested(&self) -> (Option<usize>, f64) {
+        match self.attended.0.and_then(|k| self.things.get(k)) {
+            Some(thing) => (Some(thing.kind), thing.distance),
+            None => (None, 0.0),
+        }
+    }
+
+    /// The toy (or the hand) the eyes rest on within reach of a quirk, or rested on within the
+    /// last `name_before` moments, and how far it lay; (None, 0) for none. A treat is a thing
+    /// that draws the eyes, so what it is for is the toy they were on before it.
+    pub fn toy_now(&self) -> (Option<usize>, f64) {
+        match self.toy {
+            Some((kind, far, _)) => (Some(kind), far),
+            None => (None, 0.0),
+        }
+    }
+
+    fn watch_toy(&mut self) {
+        let s = spec();
+        match self.rested() {
+            (Some(kind), far) if is_toy(kind) && far <= s.quirk.range => self.toy = Some((kind, far, 0)),
+            _ => {
+                if let Some((_, _, since)) = &mut self.toy {
+                    *since += 1;
+                    if *since > s.recall.name_before {
+                        self.toy = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The taste for the kind of the toy `toy_now` gives moves toward `goal` by `rate` of the
+    /// gap.
+    fn like(&mut self, rate: f64, goal: f64) {
+        if let (true, (Some(kind), _)) = (self.gene.liking, self.toy_now()) {
+            if spec().traits.tasted.contains(&kind) {
+                self.taste[kind] += rate * (goal - self.taste[kind]);
+            }
+        }
+    }
+
+    /// A bored Mochi wants the toy it likes best (the contract's `mind.fancy`): of the kinds of
+    /// toys it knows a thing of and has none of within reach, the one of the highest taste,
+    /// where that taste is `least` or more; of two kinds of one taste the earlier kind.
+    fn fancy(&mut self, sensed: &Sensed) {
+        let s = spec();
+        let rule = s.fancy;
+        self.fancied = None;
+        self.since_fancy += 1;
+        if !self.gene.fancy
+            || self.since_fancy < rule.every
+            || self.recall.wanted.is_some()
+            || self.recall.window.is_some()
+            || sensed.raw_needs[BOREDOM] < rule.bored
+            || sensed.body[5] > 0.5
+            || sensed.body[7] > 0.5
+        {
+            return;
+        }
+        let arrive = s.recall.arrive;
+        let mut kinds = s.traits.tasted.clone();
+        kinds.sort_unstable();
+        let mut best: Option<usize> = None;
+        for kind in kinds {
+            let known = self.things.iter().any(|t| t.kind == kind);
+            let at_it = self.things.iter().any(|t| t.kind == kind && t.distance <= arrive);
+            if known && !at_it && self.taste[kind] >= rule.least && best.map_or(true, |b| self.taste[kind] > self.taste[b]) {
+                best = Some(kind);
+            }
+        }
+        if let Some(kind) = best {
+            self.recall.wanted = Some(Wanted { kind, left: s.recall.want, tally: 1.0 });
+            self.since_fancy = 0;
+            self.fancied = Some(kind);
+        }
     }
 
     // -- the senses the mind fills
@@ -977,8 +1244,10 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         if let Some(thing) = glance.thing.map(|k| &self.things[k]) {
             gaze[2] = 0.5 + 0.5 * sin(thing.bearing);
             gaze[3] = 0.5 + 0.5 * cos(thing.bearing);
-            gaze[4] = match (glance.focused, self.brain.focus()) {
-                (true, Some(focus)) => (focus.held as f64 / HELD_FULL).min(1.0),
+            // a thing a wanted kind drew the eyes to is held in full
+            gaze[4] = match (self.sought, glance.focused, self.brain.focus()) {
+                (true, _, _) => 1.0,
+                (false, true, Some(focus)) => (focus.held as f64 / HELD_FULL).min(1.0),
                 _ => 0.0,
             };
             gaze[5] = if wrap(thing.bearing - head).abs() < HEAD_ON { 1.0 } else { 0.0 };
@@ -988,9 +1257,128 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         gaze
     }
 
-    /// The thing the eyes rest on: the focus's thing, else the nearest thing in view straight
-    /// ahead of the head.
-    fn attend(&self, head: f64) -> (Option<usize>, bool) {
+    /// The thing the eyes rest on: the nearest known thing of the kind a word or a fancy
+    /// wants (with the gene `search`), else the focus's thing, else the nearest thing in view
+    /// straight ahead of the head. Gives the thing, whether it is the focus's or the sought one,
+    /// and whether a wanted kind drew the eyes to it.
+    fn attend(&self, head: f64) -> (Option<usize>, bool, bool) {
+        let things = &self.things;
+        if let (Some(orient), false) = (&self.orient, things.is_empty()) {
+            // something sudden holds the eyes
+            let near = Self::nearest(things, orient.place);
+            if distance(things[near].place, orient.place) <= self.gene.near {
+                return (Some(near), true, true);
+            }
+        }
+        if let (true, Some(wanted)) = (self.gene.search, &self.recall.wanted) {
+            let mut sought: Option<usize> = None;
+            for (k, thing) in things.iter().enumerate() {
+                if thing.kind == wanted.kind && sought.map_or(true, |s| thing.distance < things[s].distance) {
+                    sought = Some(k);
+                }
+            }
+            if sought.is_some() {
+                return (sought, true, true);
+            }
+        }
+        let (thing, focused) = self.attend_focus(head);
+        (thing, focused, false)
+    }
+
+    /// The first of the things nearest a place.
+    fn nearest(things: &[Thing], place: [f64; 2]) -> usize {
+        let mut best = 0;
+        for k in 1..things.len() {
+            if distance(things[k].place, place) < distance(things[best].place, place) {
+                best = k;
+            }
+        }
+        best
+    }
+
+    /// A player's hand knocks on the floor at `place` (the map's plane, metres).
+    pub fn knock(&mut self, place: [f64; 2]) {
+        self.called.push(Called::Knock(place));
+    }
+
+    /// The orienting reflex (`mind.orient`): what is sudden at this moment, and the head's
+    /// turn to it. The habits wear off and what holds the head counts down whatever the gene.
+    fn sudden(&mut self, sensed: &Sensed, at: [f64; 2]) {
+        let called = std::mem::take(&mut self.called);
+        self.oriented = None;
+        for seen in &sensed.seen {
+            self.seen_at.insert(seen.id, seen.place);
+        }
+        let rule = &spec().orient;
+        self.habit.retain(|_, habit| {
+            *habit *= rule.fade;
+            *habit >= 0.01
+        });
+        if let Some(orient) = &mut self.orient {
+            orient.left -= 1;
+            if orient.left <= 0 {
+                self.orient = None;
+            }
+        }
+        if !self.gene.orient {
+            return;
+        }
+        let mut sources: Vec<(String, String, Option<[f64; 2]>)> = Vec::new();
+        for (name, id) in &sensed.sounds {
+            if let (true, Some(place)) = (rule.events.contains(name), self.seen_at.get(id)) {
+                if distance(*place, at) > rule.own {
+                    sources.push((format!("{name}:{id}"), name.clone(), Some(*place)));
+                }
+            }
+        }
+        let hand = spec().kind("hand");
+        for call in called {
+            match call {
+                Called::Word => {
+                    let mut nearest: Option<usize> = None;
+                    for (k, thing) in self.things.iter().enumerate() {
+                        if thing.kind == hand && nearest.map_or(true, |n| thing.distance < self.things[n].distance) {
+                            nearest = Some(k);
+                        }
+                    }
+                    if let Some(k) = nearest {
+                        sources.push(("word".to_string(), "word".to_string(), Some(self.things[k].place)));
+                    }
+                }
+                Called::Knock(place) => sources.push(("knock".to_string(), "knock".to_string(), Some(place))),
+            }
+        }
+        if let (Some(focus), true, false) = (self.brain.focus(), self.brain.focus_turned(), self.things.is_empty()) {
+            let new = Self::nearest(&self.things, focus.place);
+            if distance(self.things[new].place, focus.place) <= self.gene.near {
+                sources.push((format!("new:{}", self.things[new].kind), "new".to_string(), None));
+            }
+        }
+        for (key, why, place) in sources {
+            let habit = self.habit.get(&key).copied().unwrap_or(0.0);
+            self.habit.insert(key, habit + 1.0);
+            if 1.0 / (1.0 + habit) < rule.least {
+                continue;
+            }
+            self.oriented = Some(why.clone());
+            if let Some(place) = place {
+                self.orient = Some(Orient { place, left: rule.hold, why });
+            }
+        }
+    }
+
+    /// The bearing of a place from the body, as the map's things have it.
+    fn bearing(&self, place: [f64; 2], at: [f64; 2], heading: f64) -> f64 {
+        let to = [place[0] - at[0], place[1] - at[1]];
+        if distance(place, at) < 1e-9 {
+            return 0.0;
+        }
+        self.handed * wrap(atan2(to[1], to[0]) - heading)
+    }
+
+    /// The thing the eyes rest on with no kind wanted: the focus's thing, else the nearest
+    /// thing in view straight ahead of the head.
+    pub fn attend_focus(&self, head: f64) -> (Option<usize>, bool) {
         let things = &self.things;
         if let (Some(focus), false) = (self.brain.focus(), things.is_empty()) {
             let mut best = 0;
@@ -1105,8 +1493,16 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         self.heard = None;
         self.things = Vec::new();
         self.recall.forget();
+        if self.recall.quirk_on {
+            self.recall.quirk.forget(&self.recall.rule);
+        }
         self.hand_at = None;
         self.pointed = None;
+        self.toy = None;
+        self.seen_at.clear();
+        self.habit.clear();
+        self.orient = None;
+        self.called.clear();
         Ok(())
     }
 
@@ -1122,8 +1518,11 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             .collect();
         self.brain.map_moment(&reports, &sensed.lit)?;
         self.things = self.read_map(at, heading, &sensed.seen)?;
-        let (thing, focused) = self.attend(sensed.head);
+        self.sudden(sensed, at);
+        let (thing, focused, sought) = self.attend(sensed.head);
         self.attended = (thing, focused);
+        self.sought = sought;
+        self.watch_toy();
         // what the hand showed is kept for the words that come a little after it
         match (self.shown(), self.pointed) {
             (Some(shown), _) => self.pointed = Some((shown, 0)),
@@ -1133,8 +1532,9 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             }
             (None, None) => {}
         }
-        let head_to = match (focused, thing) {
-            (true, Some(k)) => self.things[k].bearing,
+        let head_to = match (&self.orient, focused, thing) {
+            (Some(orient), _, _) => self.bearing(orient.place, at, heading),
+            (None, true, Some(k)) => self.things[k].bearing,
             _ => 0.0,
         };
         // what is new takes boredom away, and that fall is paid as a meal is by hunger
@@ -1151,6 +1551,27 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         if self.heart(sensed, at, pay.total()) {
             pay.fright = Some(spec().fright.pay);
         }
+        let s = spec();
+        let delight = pay.curiosity >= s.quirk.delight;
+        if delight {
+            self.like(s.liking.delight, s.liking.most);
+        }
+        if self.gene.liking {
+            // a liking that is not kept up passes
+            for (born, kind) in self.traits.taste.iter().zip(&s.traits.tasted) {
+                self.taste[*kind] += s.liking.back * (born - self.taste[*kind]);
+            }
+        }
+        if self.recall.quirk_on {
+            let worded = self.recall.window.is_some();
+            if delight && !worded {
+                let (toy, far) = self.toy_now();
+                self.recall.quirk.delight(toy, far, &self.recall.past, &self.recall.rule);
+            }
+            let (kind, far) = self.rested();
+            self.recall.quirk.see(kind, far, worded, &self.recall.rule);
+        }
+        self.fancy(sensed);
         let total = pay.total();
         let taught = match self.gene.taught_by {
             TaughtBy::All => total,
@@ -1183,6 +1604,7 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         }
         let asleep = sensed.events.contains(&Event::Slept) || (self.asleep_for > 0 && sensed.body[5] > 0.5);
         self.asleep_for = if asleep { self.asleep_for + 1 } else { 0 };
+        self.lying = sensed.body[5] > 0.5;
         // a rest teaches through the consolidation: with none of it a life holds no rest
         let every = match self.gene.consolidation {
             Some(consolidation) if consolidation > 0.0 => self.gene.rest_every,
@@ -1211,6 +1633,7 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
     pub fn decide(&mut self) -> Answer<Vec<i64>> {
         let now = self.now.clone().ok_or_else(|| "decide follows sense".to_string())?;
         self.heat()?;
+        self.sleep_calm(self.lying)?;
         let own = self.brain.live(&now.observation, if self.pending { Some(now.taught) } else { None }, now.rest)?;
         if own.len() != SLOTS {
             return Err(format!("the brain gave {} answers for {SLOTS} slots", own.len()));
@@ -1257,6 +1680,15 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
         let mut given: Answers = [0; SLOTS];
         given.copy_from_slice(&answers);
         self.recall.moment(&given, self.reached, self.said.is_some());
+        if self.recall.quirk_on {
+            if let Some(row) = self.recall.past.last().copied() {
+                self.recall.quirk.moment(row, &self.recall.rule);
+            }
+        }
+        let quirk = self.recall.quirk_on.then(|| {
+            let held = &self.recall.quirk;
+            QuirkView { kind: held.shown(self.recall.rule.show).0, event: held.event, at: held.event.and(held.at) }
+        });
         self.view = View {
             focus: self.brain.focus(),
             attended: now.thing.map(|k| self.things[k].kind),
@@ -1269,15 +1701,19 @@ impl<B: BrainPort, C: Chance> Mind<B, C> {
             fright: now.pay.fright.is_some(),
             recall: self.recall.shown(),
             event: self.recall.event,
+            quirk,
             shown: match self.pointed {
                 Some((kind, 0)) => Some(kind),
                 _ => None,
             },
+            fancied: self.fancied,
+            orient: self.oriented.clone(),
             resting: now.rest,
             at: now.at,
             heading: now.heading,
         };
         self.recall.event = None;
+        self.recall.quirk.event = None;
         self.moments += 1;
         Ok(answers)
     }

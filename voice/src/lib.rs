@@ -11,6 +11,7 @@
 //!
 //! The crate has no dependencies. It builds natively and to `wasm32-unknown-unknown`.
 
+#[cfg(feature = "abi")]
 pub mod abi;
 pub mod ear;
 pub mod fft;

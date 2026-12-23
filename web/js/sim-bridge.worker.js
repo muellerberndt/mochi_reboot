@@ -79,7 +79,8 @@ onmessage = event => {
   if (message.type === 'init') init(message).catch(fault);
   else if (message.type === 'stop') { running = false; close(); }
   else if (!running) return;
-  else if (message.type === 'heard') inTurn(() => ask('hear', { code: message.code ? Array.from(message.code) : null, loud: !!message.loud })).catch(fault);
+  else if (message.type === 'knock') inTurn(() => ask('knock', { pos: Array.from(message.pos) })).catch(fault);
+  else if (message.type === 'heard') inTurn(() => ask('hear', { code: message.code ? Array.from(message.code) : null, key: message.key ? Array.from(message.key) : null, loud: !!message.loud })).catch(fault);
   else if (message.type === 'save') {
     inTurn(() => ask('save', {})).then(() => {
       const bytes = stored ? stored.slice(0) : MARKER.slice().buffer;

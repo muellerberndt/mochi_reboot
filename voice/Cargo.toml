@@ -12,6 +12,12 @@ path = "src/lib.rs"
 
 [dependencies]
 
+[features]
+# `abi`: the plain C functions of `src/abi.rs`, for the page's voice module and for `ctypes`. A
+# crate that takes the key alone (the mind) leaves them out.
+default = ["abi"]
+abi = []
+
 [profile.release]
 opt-level = 3
 lto = true

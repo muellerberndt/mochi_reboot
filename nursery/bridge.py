@@ -87,10 +87,12 @@ import traceback
 import numpy as np
 
 from contract import (BODY, CELLS, EAR, FLOOR, MOMENT, NEEDS, PLANE, READINGS, SENSES, SINCE,
-                      SINCE_CENTRES, TRAITS, bells, born, sounded, wrap)
+                      SINCE_CENTRES, TASTED, TRAITS, bells, born, sounded, wrap)
+from brainview import BrainReading
 from flat import Sensed
 from mind import Mind
 from mother import Mother
+from spoken import WIDTH as KEY_WIDTH
 
 HERE = pathlib.Path(__file__).resolve().parent
 WEB = HERE.parent / "web"
@@ -127,7 +129,7 @@ UNDER_ONE = float(np.exp(0.5))                  # under one second the first fie
                                                 # this many times the second
 
 USUAL = 0.02                                    # the share of a moment's surprise the mean takes
-BESIDE = ("mood", "trust", "fright", "recall", "shown")  # readings of the mind passed on as it gives them
+BESIDE = ("mood", "trust", "fright", "recall", "quirk", "fancied", "shown", "orient")  # readings of the mind passed on as it gives them
 APART = 20.0                                    # the fewest seconds between two writes of the
                                                 # brain at saves of the page
 
@@ -304,6 +306,7 @@ class Bridge:
             path = pathlib.Path(save)
             self.path = path if path.suffix == ".npz" else path.with_name(path.name + ".npz")
         self.lock = threading.Lock()
+        self.reading = BrainReading(brain)     # the brain view's reading of every moment
         self.mind: Mind | None = None
         self.unsaved = True     # the file at `--save` lacks what the brain holds
         self.wrote = -APART     # when it was written last, on the clock of `time.monotonic`
@@ -347,9 +350,12 @@ class Bridge:
                 np.max(self.brain.surprise.moment))
             self.usual += USUAL * (told - self.usual)
             view = page_view(mind, sensed.lit, [round(told, 4), round(self.usual, 4)], mother)
+            view["brain"] = self.reading.read()
             if self.moments % 50 == 0:      # what it was born with, told every fiftieth moment
                 view["born"] = {**{name: value for name, value in mind.trait.items() if name != "taste"},
                                 "taste": dict(zip(TRAITS["taste"]["kinds"], mind.trait["taste"]))}
+                view["likes"] = dict(zip(TRAITS["taste"]["kinds"],
+                                         (round(float(v), 4) for v in mind.taste[TASTED])))
             took = time.perf_counter() - began
             self.moments += 1
             self.spent += took
@@ -374,11 +380,29 @@ class Bridge:
             raise Refused(f"an utterance's code is a list of numbers ({error})") from error
         if len(code) != EAR.width or not np.isfinite(code).all():
             raise Refused(f"an utterance's code holds {EAR.width} numbers")
+        key = None
+        if m.get("key") is not None:            # the frames of a spoken take, as the voice's ear keys them
+            try:
+                key = np.asarray(m.get("key"), dtype=np.float32).reshape(-1, KEY_WIDTH)
+            except (TypeError, ValueError) as error:
+                raise Refused(f"a spoken take's key is a list of numbers, {KEY_WIDTH} a frame ({error})") from error
         with self.lock:
-            word = bool(self.mind.hear(code))
+            word = bool(self.mind.hear(code, key))
             if loud:
                 self.mind.scold()
         return {"ok": True, "word": word}
+
+    def knock(self, m: dict) -> dict:
+        """The player's hand knocks on the floor at `pos`, [x, z] in the page's frame."""
+        try:
+            x, z = (float(v) for v in m.get("pos"))
+        except (TypeError, ValueError) as error:
+            raise Refused(f"a knock's pos is [x, z] ({error})") from error
+        if not (np.isfinite(x) and np.isfinite(z)):
+            raise Refused("a knock's pos is finite")
+        with self.lock:
+            self.mind.knock([FLOOR[0] - x, z])
+        return {"ok": True}
 
     def save(self, m: dict | None = None) -> dict:
         """Writes the brain where `--save` says, if it learned since the last write: beside
@@ -403,7 +427,7 @@ class Bridge:
 
 
 ROUTES = {"/bridge/init": Bridge.init, "/bridge/moment": Bridge.moment,
-          "/bridge/hear": Bridge.hear, "/bridge/save": Bridge.save}
+          "/bridge/hear": Bridge.hear, "/bridge/knock": Bridge.knock, "/bridge/save": Bridge.save}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

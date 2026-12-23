@@ -3,6 +3,8 @@
 //
 //   hooks.wordCode(text)                 the 208 numbers of a word chip's ear code
 //   hooks.utteranceCode(pcm, sampleRate) the 208 numbers of an utterance the microphone caught, or null
+//   hooks.utteranceKey(pcm, sampleRate)  the key of that take (voice/KEYS.md), KEY_WIDTH values a frame, or null
+//   hooks.wordKey(text)                  the key of a word chip's take, or null
 //   hooks.onUtterance(pcm, sampleRate)   called with every utterance (mono Float32Array at the context's rate)
 //   hooks.showRecalled(recalled)         called with mind_view.recalled {moment, strength}
 //   hooks.voice(code, what)              called with mind_view.said (what: paid, word or call), to turn a kept sound into audio
@@ -41,6 +43,8 @@ export function standInWordCode(text) {
 export const hooks = {
   wordCode: standInWordCode,
   utteranceCode: null,
+  utteranceKey: null,
+  wordKey: null,
   onUtterance: null,
   showRecalled: () => {},
   voice: null,

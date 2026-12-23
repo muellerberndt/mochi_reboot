@@ -7,15 +7,15 @@
 mod support;
 
 use mochi_mind::abi::{
-    mind_answer, mind_born, mind_buffer, mind_buffer_len, mind_drop, mind_genes, mind_hear, mind_load, mind_moment, mind_move,
-    mind_new, mind_release, mind_save, mind_scold, mind_view, Pet, ANSWER_FLOATS, BORN_EVERY, USUAL,
+    mind_answer, mind_born, mind_buffer, mind_buffer_len, mind_drop, mind_genes, mind_hear, mind_knock, mind_load, mind_moment,
+    mind_move, mind_new, mind_release, mind_save, mind_scold, mind_view, Pet, ANSWER_FLOATS, BORN_EVERY, USUAL,
 };
 use mochi_mind::chance::{Chance, Seeded, STREAM_CALL};
 use mochi_mind::coding::{ear_code, made_up, made_up_draws};
 use mochi_mind::mind::{Mind, TaughtBy, LONG_SINCE};
 use mochi_mind::num::round_half_even;
 use mochi_mind::room::{
-    sensed, Buffers, AT_BODY, AT_PLACE, EVENT_FLOATS, EVENT_NAMES, HANDED, SEEN_FLOATS, SEEN_KIND, SEEN_X, SEEN_Z,
+    sensed, to_mind, Buffers, AT_BODY, AT_PLACE, EVENT_FLOATS, EVENT_NAMES, HANDED, SEEN_FLOATS, SEEN_KIND, SEEN_X, SEEN_Z,
 };
 use mochi_mind::spec::spec;
 use mochi_mind::state::{is_save, Sections, EARLIEST, MAGIC, VERSION};
@@ -146,6 +146,11 @@ fn the_module_lives_moments_on_the_room_from_end_to_end() {
         assert_eq!(view["recall"]["event"], Value::Null);
         assert_eq!(view["recall"]["acts"], serde_json::json!({}));
         assert!(view["recall"]["word"].is_boolean() && view["shown"].is_null());
+        // the memory of quirks: no quirk shows, and it did nothing at this moment
+        assert_eq!(view["quirk"], serde_json::json!({"kind": null, "event": null, "at": null}));
+        assert!(view.get("fancied").is_some_and(|kind| kind.is_null() || kind.is_u64()), "the kind fancied, or none");
+        assert!(view.get("likes").is_none(), "the likes are told with the traits");
+        assert!(view.get("orient").is_some_and(|why| why.is_null() || why.is_string()), "what took the head, or nothing");
         let at = [view["at"][0].as_f64().unwrap(), view["at"][1].as_f64().unwrap()];
         assert!((at[0] - 1.5).abs() < 1e-3 && (at[1] - 1.2).abs() < 1e-3, "the body's place on the room's floor: {at:?}");
         assert!((view["heading"].as_f64().unwrap() - 0.6).abs() < 1e-3, "the room's heading");
@@ -155,7 +160,10 @@ fn the_module_lives_moments_on_the_room_from_end_to_end() {
         assert!(is_save(&saved) && saved.starts_with(MAGIC));
         let sections = Sections::from_bytes(&saved).expect("a save is sections");
         assert_eq!(saved[MAGIC.len()], VERSION, "the head ends with the save's version");
-        assert_eq!(sections.names(), ["seed", "traits", "call", "chance", "repertoire", "keys", "heart", "fright", "recall", "brain"]);
+        assert_eq!(
+            sections.names(),
+            ["seed", "traits", "call", "chance", "repertoire", "keys", "takes", "heart", "fright", "recall", "quirks", "likes", "fancy", "brain"]
+        );
         assert_eq!(sections.get("seed"), Some(&7u64.to_le_bytes()[..]));
         assert_eq!(sections.get("brain"), Some(&b"placeholder"[..]));
         let again = mind_load(saved.as_ptr(), saved.len());
@@ -341,6 +349,22 @@ fn genes_are_set_by_name_through_the_module() {
         ] {
             assert_eq!(set(text), 0, "{text}");
             assert_eq!((*m).mind.gene, gene, "{text} changes no gene");
+        }
+        // the genes of quirks, liking, the fancy, the search of the eyes and the orienting reflex
+        // are switches
+        for name in ["quirks", "liking", "fancy", "search", "orient"] {
+            assert_eq!(set(&format!(r#"{{"{name}": 1}}"#)), 0, "{name} takes true or false");
+            assert_eq!(set(&format!(r#"{{"{name}": false}}"#)), 1, "{name}");
+            let off = (*m).mind.gene.clone();
+            assert!(!match name {
+                "quirks" => off.quirks,
+                "liking" => off.liking,
+                "fancy" => off.fancy,
+                "search" => off.search,
+                _ => off.orient,
+            });
+            assert_eq!(set(&format!(r#"{{"{name}": true}}"#)), 1);
+            assert_eq!((*m).mind.gene, gene, "{name} back on");
         }
         assert_eq!(set("{}"), 1, "a text that names no gene changes none");
         assert_eq!((*m).mind.gene, gene);
@@ -582,7 +606,7 @@ fn a_save_is_named_sections_a_later_mind_can_add_to() {
 
     // a save of the earlier version, which holds no section of the fright, is read; a save of
     // a version this mind does not know is none
-    assert_eq!((EARLIEST, VERSION), (1, 2));
+    assert_eq!((EARLIEST, VERSION), (1, 3));
     let mut early = older.to_bytes();
     assert_eq!(early[MAGIC.len()], VERSION);
     early[MAGIC.len()] = EARLIEST;
@@ -629,6 +653,137 @@ fn a_save_is_named_sections_a_later_mind_can_add_to() {
 }
 
 #[test]
+fn a_knock_on_the_floor_turns_the_head_to_it() {
+    let s = spec();
+    let m = mind_new(5);
+    let lab = Lab::new(5);
+    lab.place(1.5, 1.2, 0.0);
+    // SAFETY: `m` is a handle of the module.
+    unsafe {
+        assert!((*m).mind.gene.orient, "a Mochi is born with the orienting reflex");
+        let (_, view) = lived(m, &lab);
+        assert!(view["orient"].is_null(), "nothing sudden");
+        // a knock 0.8 m along the room's x from the body: the next moment turns the head to it
+        mind_knock(m, 2.3, 1.2);
+        let (_, view) = lived(m, &lab);
+        assert_eq!(view["orient"], "knock");
+        // the module takes the place as f32
+        let held = (*m).mind.orient.clone().expect("the knock holds the head");
+        assert_eq!((held.place, held.left, held.why.as_str()), (to_mind([2.3f32 as f64, 1.2f32 as f64]), s.orient.hold, "knock"));
+        let head = (*m).mind.head_to();
+        assert!(head.is_finite() && head.abs() > 0.1, "the head turns to the knock: {head}");
+        // it holds the head for `hold` moments, the first among them
+        for _ in 1..s.orient.hold {
+            let (_, view) = lived(m, &lab);
+            assert!(view["orient"].is_null() && (*m).mind.orient.is_some());
+        }
+        lived(m, &lab);
+        assert!((*m).mind.orient.is_none() && (*m).mind.head_to() == 0.0, "and lets it go");
+        // a place that is no number is passed over, and a call with no mind does nothing
+        mind_knock(m, f32::NAN, 1.0);
+        mind_knock(core::ptr::null_mut(), 2.3, 1.2);
+        let (_, view) = lived(m, &lab);
+        assert!(view["orient"].is_null());
+        // with the gene off a knock turns nothing
+        let off = r#"{"orient": false}"#;
+        assert_eq!(mind_genes(m, off.as_ptr(), off.len()), 1);
+        mind_knock(m, 2.3, 1.2);
+        let (_, view) = lived(m, &lab);
+        assert!(view["orient"].is_null() && (*m).mind.orient.is_none());
+        mind_drop(m);
+    }
+}
+
+#[test]
+fn a_save_keeps_the_quirks_the_likes_and_the_fancy() {
+    let s = spec();
+    let mut mind = Mind::new(PlaceholderBrain, HANDED, 3).unwrap();
+    assert!(mind.recall.quirk_on, "a mind with the genes `quirks` and `recall` keeps a memory of quirks");
+    assert_eq!(mind.since_fancy, s.fancy.every, "a newborn's fancy is due");
+    let born = mind.taste.clone();
+    // a memory of quirks with something in it, tastes moved, a fancy some moments ago
+    let ball = s.kind("ball");
+    let (bins, width) = (s.recall.bins, s.answers_width());
+    let kinds = mind.recall.quirk.hold.len();
+    let mut tape = vec![vec![0.0; bins * width]; kinds];
+    tape[ball][3] = 0.75;
+    tape[ball][width + 1] = 0.5;
+    let mut hold = vec![0.0; kinds];
+    hold[ball] = 0.6;
+    let mut paid = vec![0; kinds];
+    paid[ball] = 2;
+    mind.recall.quirk.restore(tape.clone(), hold.clone(), paid.clone(), 7, 40);
+    for kind in &s.traits.tasted {
+        mind.taste[*kind] += 0.125 * (*kind as f64);
+    }
+    mind.since_fancy = 12;
+    mind.fancied = Some(ball);
+    mind.toy = Some((ball, 0.5, 2));
+    mind.sought = true;
+    let saved = mind.save().unwrap();
+    let sections = Sections::from_bytes(&saved).unwrap();
+    let loaded = Mind::<PlaceholderBrain, Seeded>::load(&saved, HANDED).expect("a save loads");
+    let q = &loaded.recall.quirk;
+    assert_eq!((&q.tape, &q.hold, &q.paid), (&tape, &hold, &paid), "the quirks are kept");
+    assert_eq!((q.since, q.delighted), (7, 40), "the counts of moments are kept");
+    assert!(q.window.is_none() && q.event.is_none(), "no quirk shows in a loaded mind");
+    assert!(loaded.recall.quirk_on);
+    assert_eq!(loaded.taste, mind.taste, "the tastes as they stand");
+    assert_ne!(loaded.taste, born);
+    assert_eq!(loaded.since_fancy, 12);
+    assert_eq!((loaded.fancied, loaded.toy, loaded.sought), (None, None, false), "what belongs to the moment is not kept");
+
+    // a save with none of the three, as a mind of version 1 or 2 wrote it: no quirks, the born
+    // tastes, a fancy that is due
+    let mut older = Sections::new();
+    for name in sections.names() {
+        if !["quirks", "likes", "fancy"].contains(&name) {
+            older.put(name, sections.get(name).unwrap().to_vec());
+        }
+    }
+    for version in [EARLIEST, 2, VERSION] {
+        let mut bytes = older.to_bytes();
+        bytes[MAGIC.len()] = version;
+        let loaded = Mind::<PlaceholderBrain, Seeded>::load(&bytes, HANDED).expect("a save with no quirks loads");
+        let q = &loaded.recall.quirk;
+        assert!(q.hold.iter().all(|h| *h == 0.0) && q.paid.iter().all(|p| *p == 0), "no quirk, version {version}");
+        assert!(q.tape.iter().flatten().all(|v| *v == 0.0));
+        assert_eq!(loaded.taste, born, "the tastes it was born with, version {version}");
+        assert_eq!(loaded.since_fancy, s.fancy.every, "a fancy that is due, version {version}");
+    }
+
+    // sections that cannot be read are no save
+    let int = |v: i64| v.to_le_bytes().to_vec();
+    let quirks = sections.get("quirks").unwrap().to_vec();
+    let likes = sections.get("likes").unwrap().to_vec();
+    let mut other_kinds = quirks.clone();
+    other_kinds[0] += 1;
+    let mut nan_hold = quirks.clone();
+    nan_hold[12..20].copy_from_slice(&f64::NAN.to_le_bytes());
+    let mut nan_like = likes.clone();
+    nan_like[..8].copy_from_slice(&f64::INFINITY.to_le_bytes());
+    let mut minus_since = quirks.clone();
+    let end = minus_since.len();
+    minus_since[end - 16..end - 8].copy_from_slice(&(-1i64).to_le_bytes());
+    for (name, bytes, what) in [
+        ("quirks", quirks[..quirks.len() - 1].to_vec(), "cut short"),
+        ("quirks", [quirks.clone(), vec![0]].concat(), "one byte too many"),
+        ("quirks", other_kinds, "another count of kinds"),
+        ("quirks", nan_hold, "a hold that is no number"),
+        ("quirks", minus_since, "moments since below 0"),
+        ("likes", likes[..likes.len() - 8].to_vec(), "one taste too few"),
+        ("likes", [likes.clone(), int(0)].concat(), "one taste too many"),
+        ("likes", nan_like, "a taste that is no number"),
+        ("fancy", int(-1), "moments since below 0"),
+        ("fancy", vec![0; 7], "no whole number"),
+    ] {
+        let mut wrong = sections.clone();
+        wrong.put(name, bytes);
+        assert!(Mind::<PlaceholderBrain, Seeded>::load(&wrong.to_bytes(), HANDED).is_none(), "{name}: {what}");
+    }
+}
+
+#[test]
 fn what_a_mochi_is_born_with_is_told_and_kept() {
     let s = spec();
     let m = mind_new(4);
@@ -651,8 +806,19 @@ fn what_a_mochi_is_born_with_is_told_and_kept() {
                     assert_eq!(told["jumpy"].as_f64(), Some(born.jumpy));
                     assert_eq!(told["taste"]["ball"].as_f64(), Some(born.taste[0]));
                     assert_eq!(told["taste"].as_object().map(|taste| taste.len()), Some(born.taste.len()));
+                    // the likes as they stand, beside the tastes it was born with, at 4 decimals
+                    let likes = view["likes"].as_object().expect("the likes are told with the traits");
+                    assert_eq!(likes.len(), born.taste.len());
+                    let taste = &(*m).mind.taste;
+                    for (name, kind) in s.traits.tasted_names.iter().zip(&s.traits.tasted) {
+                        let held = taste[*kind];
+                        assert_eq!(likes[name].as_f64(), Some(round_half_even(held * 1e4) / 1e4), "the like for {name}");
+                    }
                 }
-                None => assert_ne!(n % BORN_EVERY, 0, "no traits told at moment {n}"),
+                None => {
+                    assert_ne!(n % BORN_EVERY, 0, "no traits told at moment {n}");
+                    assert!(view.get("likes").is_none(), "no likes told at moment {n}");
+                }
             }
         }
 
@@ -669,7 +835,7 @@ fn what_a_mochi_is_born_with_is_told_and_kept() {
         let again = mind_load(saved.as_ptr(), saved.len());
         assert!(!again.is_null());
         assert_eq!(((*again).mind.seed, &(*again).mind.traits), (4, &other), "the traits of the save, not those of the seed");
-        assert_eq!((*again).mind.taste, other.by_kind());
+        assert_eq!((*again).mind.taste, (*m).mind.taste, "the tastes as the save holds them");
         assert_eq!((*again).mind.repertoire.take, s.repertoire.take * other.keen);
         assert_eq!((*again).mind.trust, (*m).mind.trust, "the trust of the save, not the one a life begins at");
         // a loaded mind tells its traits at its first moment
@@ -845,4 +1011,76 @@ fn a_trait_moves_the_trust_by_the_whole_gap_at_most() {
         assert_eq!(frightened.mind.trust, loss(s.trust.fright, 0.25), "a fright at a `touchy` of {touchy}");
         assert_eq!(frightened.mind.trust == 0.0, whole);
     }
+}
+
+/// A spoken take made by a formula (the reference holds the same takes,
+/// `nursery/repertoire.py` with `spoken.WIDTH`): `word` gives the frames' shape, `take` a small
+/// change of its own; each frame at unit length, as the ear's frames are near.
+fn spoken_take(word: usize, take: usize) -> Vec<f32> {
+    let width = mochi_voice_width();
+    let n = 12 + word * 3 + take % 3;
+    let mut out = Vec::with_capacity(n * width);
+    for t in 0..n {
+        let frame: Vec<f64> = (0..width)
+            .map(|c| {
+                ((0.37 * (word + 1) as f64 * (t + 1) as f64 * (c + 1) as f64 / 7.0) + word as f64).sin()
+                    + 0.3 * (1.3 * (take + 1) as f64 * (t + 2) as f64 + c as f64).sin()
+            })
+            .collect();
+        let size = frame.iter().map(|v| v * v).sum::<f64>().sqrt();
+        out.extend(frame.iter().map(|v| (v / size) as f32));
+    }
+    out
+}
+
+fn mochi_voice_width() -> usize {
+    26 // `voice/KEYS.md`: 13 terms and their differences a frame
+}
+
+/// The code of the `i`-th take: every take its own, so that codes alone join no two of them.
+fn own_code(i: usize) -> Vec<f64> {
+    (0..spec().ear_width()).map(|c| (0.91 * (i + 3) as f64 * (c + 1) as f64 + i as f64 * 1.7).sin()).collect()
+}
+
+#[test]
+fn spoken_takes_join_their_word_by_the_key_and_a_save_keeps_them() {
+    let mut mind = Mind::new(PlaceholderBrain, HANDED, 5).unwrap();
+    mind.repertoire.take = 0.0;
+    let heard = [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2), (2, 1), (1, 2), (3, 0), (0, 3), (2, 2), (3, 1), (0, 4), (1, 3), (0, 5)];
+    let mut traces = Vec::new();
+    for (i, (word, take)) in heard.iter().enumerate() {
+        // the adapter's form of the code is the reference's code of the same take
+        // the recall follows the traces, as a heard word gives it them
+        mind.repertoire.hear_take(&own_code(i), Some(&spoken_take(*word, *take)), &mut mind.recall);
+        traces.push(mind.repertoire.last.unwrap());
+    }
+    // as the reference gives them: each take in the trace of its word
+    assert_eq!(traces, vec![0, 1, 0, 2, 1, 0, 2, 1, 3, 0, 2, 3, 0, 1, 0]);
+    let kept: Vec<usize> = mind.repertoire.takes.iter().map(|t| t.len()).collect();
+    assert_eq!(kept, vec![4, 4, 3, 2], "a trace keeps its last `kept` takes");
+    // the same codes heard with no key join nothing
+    let mut plain = Mind::new(PlaceholderBrain, HANDED, 5).unwrap();
+    for i in 0..heard.len() {
+        plain.repertoire.hear(&own_code(i), &mut ());
+    }
+    assert_eq!(plain.repertoire.codes.len(), heard.len());
+    // a key of no whole number of frames is heard as no key
+    let mut cut = spoken_take(0, 0);
+    cut.pop();
+    assert!(mochi_mind::repertoire::spoken(Some(&cut)).is_none());
+    // a save keeps the takes, and the loaded mind compares by them as the saved one does
+    let saved = mind.save().unwrap();
+    let again = Mind::<PlaceholderBrain, Seeded>::load(&saved, HANDED).expect("the save loads");
+    assert_eq!(again.repertoire.takes, mind.repertoire.takes);
+    let next = spoken_take(2, 3);
+    assert_eq!(again.repertoire.like_take(&own_code(99), Some(&next)), Some(2));
+    assert_eq!(mind.repertoire.like_take(&own_code(99), Some(&next)), Some(2));
+    // a save without the section (a Mochi saved before takes were kept) loads with none
+    let sections = Sections::from_bytes(&saved).unwrap();
+    let mut before = Sections::new();
+    for name in sections.names().into_iter().filter(|n| *n != "takes") {
+        before.put(name, sections.get(name).unwrap().to_vec());
+    }
+    let older = Mind::<PlaceholderBrain, Seeded>::load(&before.to_bytes(), HANDED).expect("an older save loads");
+    assert!(older.repertoire.takes.iter().all(|t| t.is_empty()) && older.repertoire.takes.len() == mind.repertoire.codes.len());
 }

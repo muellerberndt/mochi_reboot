@@ -1,16 +1,22 @@
 // The room's worker: the physics at a fixed step of 1/60 s, a scene to the page after every tick that
-// stepped, and the senses to the mind every 6 steps. The room never waits for the mind: the last
-// answers hold until the next ones arrive, and a moment the mind is too busy for is passed over (the
-// room keeps summing the pay and the events until the mind takes its next senses).
+// stepped, and the senses to the mind every 6 steps. The room never waits for the mind: a moment the
+// mind is too busy for is passed over (the room keeps summing the pay and the events until the mind
+// takes its next senses). An answer is for one moment, as it was at school, where the room waited for
+// every answer: in a moment passed over the body stays where it is (IDLE), its head and its lying as
+// they were, until the next answer arrives.
 //
 // Every call into the module goes through `room` below; the export names come from sim-wasm.js.
 
 import { loadModule } from './wasm-abi.js';
 
 const MOST_EVENTS = 64;                 // events read for one moment
+// the answer of a moment passed over, slot by slot: drive `stay`, turn `none`, no hop, the mouth
+// `hold`s, quiet; the lie slot keeps its last answer
+const IDLE = [1, 1, 0, 1, 0];
 let lib = null, room = null, port = null;
 let dt = 1 / 60, stepsPerMoment = 6;
 let running = false, timer = 0, last = 0, owed = 0, sinceMoment = 0, moment = 0, mindFree = true;
+let held = null;                        // the last answer while it moves the body: {answers, head}
 const stats = { steps: 0, stepMs: 0, moments: 0, missed: 0, at: 0 };
 
 /** The room module behind seven plain functions. */
@@ -66,6 +72,7 @@ async function init(message) {
     const answer = event.data;
     if (answer.type !== 'act' || !room) return;
     room.act(answer.answers, answer.head, answer.curiosity);
+    held = { answers: answer.answers, head: answer.head };
     mindFree = true;
   };
   postMessage({ type: 'ready', layout });
@@ -78,7 +85,14 @@ function sendScene() {
 }
 
 function offerMoment() {
-  if (!mindFree) { stats.missed++; return; }
+  if (!mindFree) {
+    stats.missed++;
+    if (held) {                         // its moment is over: the body stays until the next answer
+      room.act([...IDLE, held.answers[5] >>> 0], held.head, 0);
+      held = null;
+    }
+    return;
+  }
   const s = room.senses();
   mindFree = false;
   stats.moments++;

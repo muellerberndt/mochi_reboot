@@ -14,7 +14,7 @@ if (!path) {
 }
 
 const CALLS = ['mind_buffer', 'mind_buffer_len', 'mind_release', 'mind_new', 'mind_born', 'mind_load', 'mind_drop',
-  'mind_hear', 'mind_scold', 'mind_genes', 'mind_move', 'mind_moment', 'mind_answer', 'mind_view', 'mind_save'];
+  'mind_hear', 'mind_scold', 'mind_knock', 'mind_genes', 'mind_move', 'mind_moment', 'mind_answer', 'mind_view', 'mind_save'];
 // the room's buffers: rays, touch, body, needs, since, pay, raw needs, then eight single values
 const SENSE_FLOATS = 16 + 12 + 16 + 20 + 24 + 5 + 5 + 8;
 const BODY = 16 + 12;                   // where the body sense begins
@@ -133,6 +133,16 @@ for (let n = 0; n < EVERY; n++) live(mind);
 lib.mind_scold(mind);
 live(mind);
 check(read().fright === true && body() === REST, 'with the gene startle at 0 a fright stops no body');
+
+// a knock of the player's hand on the floor takes the head at the next moment
+lib.mind_knock(mind, 2.3, 1.2);
+live(mind);
+const knocked = read();
+check(lib.mind_answer(mind, answer, ANSWER_FLOATS) === ANSWER_FLOATS, 'the answer after a knock');
+const turned = new Float32Array(lib.memory.buffer, answer, ANSWER_FLOATS)[6];
+check(knocked.orient === 'knock' && Math.abs(turned) > 0.1, `a knock turns the head to it (${knocked.orient}, ${turned})`);
+live(mind);
+check(read().orient === null, 'and is named at its moment alone');
 
 // another room: the mind lives on
 lib.mind_move(mind);

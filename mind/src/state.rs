@@ -16,22 +16,30 @@
 //!   one, and whether a sharp sound reached it since its last moment;
 //! * `recall`: for every trace its tape, the hold and the paid windows of its binding, and its
 //!   tally a kind;
+//! * `quirks`: for every kind its tape, the hold and the paid windows of its quirk, then the
+//!   moments since a quirk began to show and since its own delight bound one;
+//! * `likes`: the taste for each kind of toy as it stands, in the order of the contract's
+//!   `taste.kinds`;
+//! * `fancy`: the moments since its liking last made it want a toy;
 //! * `brain`: the brain's own bytes.
 //!
 //! A save with no `traits` is read as a Mochi with every factor at 1, the one the nursery
 //! schools: a loaded mind has the traits its save holds and draws none. A save with no `keys`
 //! is read with the key of each trace's code, one with no `heart` at the mood and the trust a
 //! mind of its traits is born with, one with no `fright` as a mind that no fright stops and no
-//! sharp sound waits for, and one with no `recall` with nothing kept for a trace.
+//! sharp sound waits for, and one with no `recall` with nothing kept for a trace. One with no
+//! `quirks` holds no quirk, one with no `likes` has the tastes it was born with, and one with
+//! no `fancy` is `every` moments from its last fancy, as a mind made around its brain is.
 //!
 //! The head ends with the save's version. Version 1 names the saves of a mind with no
-//! sections `traits` and `fright`, version 2 the saves of this mind; both are read, and a
-//! save of another version is none of this layout.
+//! sections `traits` and `fright`, version 2 those of a mind with no sections `quirks`,
+//! `likes` and `fancy`, version 3 the saves of this mind; each is read, and a save of another
+//! version is none of this layout.
 //!
 //! What lasts a few moments apart from a fright (an utterance on the ear and the window of its
-//! word, the kind a word wants, its own utterance, where the hand was, the count of moments
-//! asleep) is no part of a save: a loaded mind begins there as a mind made around its brain
-//! does.
+//! word, the kind a word or a fancy wants, the quirk that shows, the toy the eyes last rested
+//! on, its own utterance, where the hand was, the count of moments asleep) is no part of a
+//! save: a loaded mind begins there as a mind made around its brain does.
 
 use crate::brain::{Answer, BrainPort};
 use crate::chance::{Seeded, STREAM_CALL, STREAM_MIND, STREAM_WORDS};
@@ -44,8 +52,9 @@ use crate::traits::Traits;
 /// The first bytes of a save.
 pub const MAGIC: &[u8] = b"MOCHI-MIND";
 /// The version a save is written with. The head and the sections' frames are those of
-/// version 1; version 2 adds the sections `traits` and `fright`.
-pub const VERSION: u8 = 2;
+/// version 1; version 2 adds the sections `traits` and `fright`, version 3 the sections
+/// `quirks`, `likes` and `fancy`.
+pub const VERSION: u8 = 3;
 /// The earliest version a save is read from.
 pub const EARLIEST: u8 = 1;
 
@@ -210,6 +219,20 @@ impl<B: BrainPort> Mind<B, Seeded> {
             put_floats(&mut keys, held);
         }
         sections.put("keys", keys);
+        // each trace's kept spoken takes: their count, then each take as its number of values
+        // and its values as f32
+        let mut takes = Vec::new();
+        takes.extend_from_slice(&(r.takes.len() as u32).to_le_bytes());
+        for kept in &r.takes {
+            takes.extend_from_slice(&(kept.len() as u32).to_le_bytes());
+            for take in kept {
+                takes.extend_from_slice(&(take.len() as u32).to_le_bytes());
+                for v in take {
+                    takes.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        sections.put("takes", takes);
         let mut heart = Vec::new();
         put_floats(&mut heart, &[self.mood, self.trust]);
         sections.put("heart", heart);
@@ -230,6 +253,24 @@ impl<B: BrainPort> Mind<B, Seeded> {
             put_floats(&mut recall, &m.name[k]);
         }
         sections.put("recall", recall);
+        let q = &self.recall.quirk;
+        let mut quirks = Vec::new();
+        for size in [q.hold.len(), lay.bins, lay.answers] {
+            quirks.extend_from_slice(&(size as u32).to_le_bytes());
+        }
+        for k in 0..q.hold.len() {
+            quirks.extend_from_slice(&q.hold[k].to_le_bytes());
+            quirks.extend_from_slice(&q.paid[k].to_le_bytes());
+            put_floats(&mut quirks, &q.tape[k]);
+        }
+        quirks.extend_from_slice(&q.since.to_le_bytes());
+        quirks.extend_from_slice(&q.delighted.to_le_bytes());
+        sections.put("quirks", quirks);
+        let mut likes = Vec::new();
+        let liked: Vec<f64> = spec().traits.tasted.iter().map(|kind| self.taste[*kind]).collect();
+        put_floats(&mut likes, &liked);
+        sections.put("likes", likes);
+        sections.put("fancy", self.since_fancy.to_le_bytes().to_vec());
         sections.put("brain", self.brain.save()?);
         Ok(sections.to_bytes())
     }
@@ -291,6 +332,33 @@ impl<B: BrainPort> Mind<B, Seeded> {
             mind.repertoire.word = word;
         }
         let count = mind.repertoire.codes.len();
+        // a Mochi saved before spoken takes were kept has none
+        mind.repertoire.takes = vec![Vec::new(); count];
+        if let Some(bytes) = sections.get("takes") {
+            let mut r = Reader(bytes);
+            if r.u32()? as usize != count {
+                return None;
+            }
+            for k in 0..count {
+                let kept = r.u32()? as usize;
+                if kept > mind.repertoire.kept {
+                    return None;
+                }
+                for _ in 0..kept {
+                    let n = r.u32()? as usize;
+                    let take: Vec<f32> = (0..n)
+                        .map(|_| r.take(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())))
+                        .collect::<Option<_>>()?;
+                    if crate::repertoire::spoken(Some(&take)).is_none() {
+                        return None;
+                    }
+                    mind.repertoire.takes[k].push(take);
+                }
+            }
+            if !r.done() {
+                return None;
+            }
+        }
         if let Some(bytes) = sections.get("keys") {
             let mut r = Reader(bytes);
             if r.u32()? as usize != count || r.u32()? as usize != width {
@@ -317,7 +385,9 @@ impl<B: BrainPort> Mind<B, Seeded> {
             }
             (mind.since_fright, mind.startled, mind.scolded) = (since, startled, scolded == 1);
         }
+        let quirk_on = mind.recall.quirk_on;
         mind.recall = Recall::new(count);
+        mind.recall.quirk_on = quirk_on;
         if let Some(bytes) = sections.get("recall") {
             let lay = layout();
             let mut r = Reader(bytes);
@@ -337,6 +407,45 @@ impl<B: BrainPort> Mind<B, Seeded> {
                 return None;
             }
             mind.recall.restore(tape, hold, paid, name);
+        }
+        if let Some(bytes) = sections.get("quirks") {
+            let lay = layout();
+            let mut r = Reader(bytes);
+            for size in [lay.kinds, lay.bins, lay.answers] {
+                if r.u32()? as usize != size {
+                    return None;
+                }
+            }
+            let (mut tape, mut hold, mut paid) = (Vec::new(), Vec::new(), Vec::new());
+            for _ in 0..lay.kinds {
+                hold.push(r.f64().filter(|v| v.is_finite())?);
+                paid.push(r.i64()?);
+                tape.push(r.floats(lay.bins * lay.answers)?);
+            }
+            let (since, delighted) = (r.i64()?, r.i64()?);
+            if !r.done() || since < 0 || delighted < 0 {
+                return None;
+            }
+            mind.recall.quirk.restore(tape, hold, paid, since, delighted);
+        }
+        if let Some(bytes) = sections.get("likes") {
+            let tasted = &spec().traits.tasted;
+            let mut r = Reader(bytes);
+            let liked = r.floats(tasted.len())?;
+            if !r.done() {
+                return None;
+            }
+            for (kind, taste) in tasted.iter().zip(liked) {
+                mind.taste[*kind] = taste;
+            }
+        }
+        if let Some(bytes) = sections.get("fancy") {
+            let mut r = Reader(bytes);
+            let since = r.i64()?;
+            if !r.done() || since < 0 {
+                return None;
+            }
+            mind.since_fancy = since;
         }
         Some(mind)
     }

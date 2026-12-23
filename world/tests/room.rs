@@ -3,8 +3,10 @@
 
 use mochi_world::math::{wrap, Rng, PI};
 use mochi_world::spec::{CELLS_X, CELLS_Z};
-use mochi_world::world::{HIT_SPEED, LEVER_COOL, TOSS_SPEED};
-use mochi_world::{cell_centre, spec, AddThing, EventKind, Kind, Pay, Senses, World};
+use mochi_world::world::{
+    HIT_SPEED, LEVER_COOL, SHAKE_SPEED, STRING_LENGTH, STRING_REST, SWING_HOLD, TOSS_SPEED,
+};
+use mochi_world::{cell_centre, spec, AddThing, Event, EventKind, Kind, Pay, Senses, World};
 
 const STAY: [u8; 6] = [1, 1, 0, 1, 0, 0];
 const AHEAD: [u8; 6] = [2, 1, 0, 1, 0, 0];
@@ -66,6 +68,10 @@ fn the_contract_is_read() {
     assert_eq!(sp.top_speed, 0.9);
     assert_eq!(sp.hop_height, 0.28);
     assert_eq!(sp.carry_mass, 0.35);
+    assert_eq!(sp.paw_speed, 1.8);
+    assert_eq!(sp.paw_mass, 0.1);
+    assert!(close(sp.paw_cone, PI / 4.0, 1e-6));
+    assert_eq!(sp.mass, 1.0);
     assert_eq!(sp.meal, 0.25);
     assert_eq!(sp.sleep_fall, 3.0);
     assert_eq!(sp.pay_treat, 2.0);
@@ -1675,4 +1681,574 @@ fn a_toy_is_tossed_and_a_poke_works_the_devices() {
     assert_eq!(happened(&s, EventKind::Ran), 1, "the mouse runs");
     assert_eq!(w.thing(mouse).unwrap().state, 1.0);
     assert!(poke(&mut w, 99999).contains("error"), "no thing has that id");
+}
+
+/// The bell carried along x by `move`s, one per physics step, to `x(step)`. Gives the rings
+/// with the step each came at.
+fn carry_bell(w: &mut World, bell: u32, steps: usize, x: impl Fn(usize) -> f32) -> Vec<(usize, f32)> {
+    let mut rings = Vec::new();
+    for i in 0..steps {
+        let answer = w.message(&format!("{{\"move\": {{\"id\": {bell}, \"pos\": [{}, 0.04, 1.6]}}}}", x(i)));
+        assert!(answer.contains("ok"), "{answer}");
+        w.step();
+        for e in w.senses().events {
+            if e.e == EventKind::Rang {
+                assert_eq!(e.id, bell);
+                rings.push((i, e.v));
+            }
+        }
+    }
+    rings
+}
+
+#[test]
+fn a_bell_shaken_in_the_hand_rings() {
+    // A shake of 6 cm at 4 turns a second: the fastest speed is 2 pi 4 0.06 = 1.51 m/s, and
+    // the hand turns back 8 times a second.
+    let mut w = World::new(40);
+    w.place_mochi(0.5, 0.5, 0.0);
+    let bell = w.put(Kind::Bell, 2.0, 1.6);
+    run(&mut w, STAY, 3);
+    w.senses();
+    let dt = 1.0 / 60.0;
+    let shake = |i: usize| 2.0 + 0.06 * (2.0 * PI * 4.0 * i as f32 * dt).sin();
+    let rings = carry_bell(&mut w, bell, 120, shake);
+    assert!(rings.len() >= 5, "a shake of two seconds rings the bell: {rings:?}");
+    for (_, v) in &rings {
+        assert!(*v >= SHAKE_SPEED && close(*v, 1.51, 0.12), "the ring carries the stroke's speed: {v}");
+    }
+
+    // The bell's 0.3 s limits the rate: 8 turns a second ring at most once in 18 steps.
+    for pair in rings.windows(2) {
+        assert!(pair[1].0 - pair[0].0 >= 18, "two rings 0.3 s apart at least: {rings:?}");
+    }
+    assert!(rings.len() <= 7, "at most one ring in 0.3 s over 2 s: {}", rings.len());
+
+    // A faster shake (8 turns a second, 16 turns back) rings no more often.
+    let shake = |i: usize| 2.0 + 0.05 * (2.0 * PI * 8.0 * i as f32 * dt).sin();
+    let rings = carry_bell(&mut w, bell, 120, shake);
+    assert!(rings.len() >= 5 && rings.len() <= 7, "{rings:?}");
+    for pair in rings.windows(2) {
+        assert!(pair[1].0 - pair[0].0 >= 18, "{rings:?}");
+    }
+}
+
+#[test]
+fn a_slow_carry_of_the_bell_rings_nothing() {
+    let mut w = World::new(41);
+    w.place_mochi(0.5, 0.5, 0.0);
+    let bell = w.put(Kind::Bell, 1.0, 1.6);
+    run(&mut w, STAY, 3);
+    w.senses();
+    let dt = 1.0 / 60.0;
+    // Across the room at 0.4 m/s and back again at the same speed.
+    let rings = carry_bell(&mut w, bell, 240, |i| {
+        let t = i as f32 * dt;
+        if t < 2.0 { 1.0 + 0.4 * t } else { 1.8 - 0.4 * (t - 2.0) }
+    });
+    assert!(rings.is_empty(), "a carry that turns back slowly is no shake: {rings:?}");
+    run(&mut w, STAY, 10);
+    w.senses();
+    // A slow wiggle: 5 cm at one turn a second, 0.31 m/s at the most.
+    let rings = carry_bell(&mut w, bell, 180, |i| 1.5 + 0.05 * (2.0 * PI * i as f32 * dt).sin());
+    assert!(rings.is_empty(), "a slow wiggle is no shake: {rings:?}");
+    run(&mut w, STAY, 10);
+    w.senses();
+    // A twitch of 2 cm at every step is fast (1.2 m/s) but shorter than a stroke of a shake.
+    let rings = carry_bell(&mut w, bell, 60, |i| 1.5 + 0.02 * (i % 2) as f32);
+    assert!(rings.is_empty(), "a twitch of the pointer is no shake: {rings:?}");
+    // Carries with a pause of a second between them are separate: no turn is read across it.
+    carry_bell(&mut w, bell, 20, |i| 1.5 + 0.02 * i as f32);
+    run(&mut w, STAY, 10);
+    w.senses();
+    let rings = carry_bell(&mut w, bell, 20, |i| 1.9 - 0.02 * i as f32);
+    assert!(rings.is_empty(), "a new carry in the other way is no turn: {rings:?}");
+}
+
+fn ball_on_a_string(w: &mut World, x: f32, z: f32) -> u32 {
+    let answer = w.message(&format!("{{\"add\": {{\"kind\": \"ball\", \"pos\": [{x}, 0.0, {z}], \"string\": true}}}}"));
+    let v: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    v["id"].as_u64().unwrap_or_else(|| panic!("{answer}")) as u32
+}
+
+fn swing(w: &mut World, id: u32, pos: [f32; 3]) -> String {
+    w.message(&format!("{{\"swing\": {{\"id\": {id}, \"pos\": [{}, {}, {}]}}}}", pos[0], pos[1], pos[2]))
+}
+
+/// The hand holds the string at `pos` for `steps` physics steps, saying so every step.
+fn hold_string(w: &mut World, id: u32, pos: [f32; 3], steps: usize, mut each: impl FnMut(&World)) {
+    for _ in 0..steps {
+        assert!(swing(w, id, pos).contains("ok"));
+        w.step();
+        each(w);
+    }
+}
+
+fn gap(a: [f32; 3], b: [f32; 3]) -> f32 {
+    speed([a[0] - b[0], a[1] - b[1], a[2] - b[2]])
+}
+
+#[test]
+fn a_ball_on_a_string_hangs_below_the_hand() {
+    let mut w = World::new(42);
+    w.place_mochi(0.5, 0.5, 0.0);
+    let ball = ball_on_a_string(&mut w, 2.0, 1.4);
+    let (end, held) = w.string_end(ball).unwrap();
+    assert!(!held && close(end[1], STRING_REST, 1e-6), "the end lies on the floor: {end:?}");
+    assert!(close(gap(end, w.pose(ball).unwrap().0), 0.8 * STRING_LENGTH, 0.02), "beside the ball");
+    let scene = w.scene_json();
+    assert!(scene.contains("\"tether\":[") && scene.contains("\"string\":0.35"), "{scene}");
+    assert!(scene.contains("\"kind\":\"ball\""), "the senses and the page see a ball");
+
+    // Held at 0.55 m, the ball's middle hangs a string and a radius below the hand.
+    let hold = [2.0, 0.55, 1.4];
+    let reach = STRING_LENGTH + 0.07;
+    let mut longest: f32 = 0.0;
+    hold_string(&mut w, ball, hold, 360, |w| {
+        let (end, _) = w.string_end(ball).unwrap();
+        longest = longest.max(gap(end, w.pose(ball).unwrap().0));
+    });
+    let (end, held) = w.string_end(ball).unwrap();
+    let p = w.pose(ball).unwrap().0;
+    assert!(held && gap(end, hold) < 1e-3, "the end is in the hand: {end:?}");
+    assert!(longest <= reach + 0.01, "the string never stretches: {longest} m");
+    assert!(close(p[0], hold[0], 0.02) && close(p[2], hold[2], 0.02), "it hangs straight down: {p:?}");
+    assert!(close(p[1], hold[1] - reach, 0.02), "a string below the hand: {} m", p[1]);
+    assert!(p[1] > 0.07 + 0.03, "off the floor");
+    assert!(speed(w.velocity(ball).unwrap()) < 0.05, "and at rest");
+    assert_eq!(w.physics_counts().1, 1, "one rope while it is held");
+}
+
+#[test]
+fn a_swing_of_the_hand_swings_the_ball() {
+    let mut w = World::new(43);
+    w.place_mochi(0.5, 0.5, 0.0);
+    let ball = ball_on_a_string(&mut w, 1.8, 1.4);
+    hold_string(&mut w, ball, [1.8, 0.55, 1.6], 300, |_| {});
+    // The hand moves 0.4 m to the right and stays there.
+    let mut xs = Vec::new();
+    let mut arrived = None;
+    hold_string(&mut w, ball, [2.2, 0.55, 1.6], 240, |w| {
+        let (end, _) = w.string_end(ball).unwrap();
+        xs.push(w.pose(ball).unwrap().0[0]);
+        if arrived.is_none() && end[0] > 2.199 {
+            arrived = Some((xs.len() - 1, end[0]));
+        }
+    });
+    let (at, _) = arrived.expect("the hand arrives");
+    assert!(xs[at] < 2.2 - 0.1, "the ball lags behind the hand: {} m when the hand arrives", xs[at]);
+    let most = xs.iter().cloned().fold(f32::MIN, f32::max);
+    assert!(most > 2.2 + 0.05, "it swings past the hand: {most} m");
+    let next_low = xs[xs.iter().position(|&x| x == most).unwrap()..].iter().cloned().fold(f32::MAX, f32::min);
+    assert!(next_low < 2.2 - 0.02, "and back: {next_low} m");
+    let late = &xs[xs.len() - 30..];
+    let swing_late = late.iter().cloned().fold(f32::MIN, f32::max) - late.iter().cloned().fold(f32::MAX, f32::min);
+    assert!(swing_late < most - next_low, "the swing dies down: {swing_late} m");
+}
+
+#[test]
+fn a_string_let_go_lies_on_the_floor() {
+    let mut w = World::new(44);
+    w.place_mochi(0.5, 0.5, 0.0);
+    let ball = ball_on_a_string(&mut w, 2.0, 1.4);
+    hold_string(&mut w, ball, [2.0, 0.55, 1.6], 120, |_| {});
+    assert!(w.message(&format!("{{\"swing\": {{\"id\": {ball}, \"pos\": null}}}}")).contains("ok"));
+    run(&mut w, STAY, 20);
+    let (end, held) = w.string_end(ball).unwrap();
+    let p = w.pose(ball).unwrap().0;
+    assert!(!held && end[1] == STRING_REST, "the end lies on the floor: {end:?}");
+    assert!(close(p[1], 0.07, 0.01), "the ball lies on the floor: {p:?}");
+    assert!(gap(end, p) <= STRING_LENGTH + 0.07 + 0.01, "within a string of the ball");
+    assert_eq!(w.physics_counts().1, 0, "no rope while nobody holds the string");
+    let lies = end;
+    run(&mut w, STAY, 10);
+    assert_eq!(w.string_end(ball).unwrap().0, lies, "and stays there");
+
+    // A ball thrown away pulls the end along behind it and is not held back.
+    w.message(&format!("{{\"toss\": {{\"id\": {ball}, \"vel\": [3.0, 0.5, 0.0]}}}}"));
+    let mut longest: f32 = 0.0;
+    for _ in 0..30 {
+        w.step();
+        let (end, _) = w.string_end(ball).unwrap();
+        longest = longest.max(gap(end, w.pose(ball).unwrap().0));
+    }
+    let p = w.pose(ball).unwrap().0;
+    assert!(p[0] > 2.8, "the ball flies on: {p:?}");
+    assert!(longest <= STRING_LENGTH + 0.07 + 0.06, "the end follows: {longest} m");
+
+    // A hand that says nothing for two seconds lets go.
+    hold_string(&mut w, ball, [3.0, 0.55, 1.6], 30, |_| {});
+    for _ in 0..SWING_HOLD + 2 {
+        w.step();
+    }
+    assert!(!w.string_end(ball).unwrap().1, "a silent hand lets go");
+
+    // Carried by `move`, the ball leaves the string to the floor.
+    hold_string(&mut w, ball, [3.0, 0.55, 1.6], 30, |_| {});
+    w.message(&format!("{{\"move\": {{\"id\": {ball}, \"pos\": [1.0, 0.07, 1.0]}}}}"));
+    run(&mut w, STAY, 10);
+    let (end, held) = w.string_end(ball).unwrap();
+    assert!(!held && end[1] == STRING_REST, "a move lets go of the string");
+    assert!(gap(end, w.pose(ball).unwrap().0) <= STRING_LENGTH + 0.07 + 0.01, "the end comes along: {end:?}");
+}
+
+#[test]
+fn mochi_takes_the_ball_from_the_string() {
+    // The ball hangs in front of Mochi; Mochi takes it and the hand lets go of the string.
+    let mut w = World::new(45);
+    w.place_mochi(1.75, 1.6, EAST);
+    let ball = ball_on_a_string(&mut w, 2.0, 1.4);
+    hold_string(&mut w, ball, [2.0, 0.55, 1.6], 240, |_| {});
+    w.act(TAKE);
+    let mut took = false;
+    for _ in 0..30 {
+        assert!(swing(&mut w, ball, [2.0, 0.55, 1.6]).contains("ok") || took);
+        w.step();
+        took |= w.senses().events.iter().any(|e| e.e == EventKind::Took && e.id == ball);
+        if took {
+            break;
+        }
+    }
+    assert!(took, "Mochi takes the hanging ball");
+    assert_eq!(w.mochi().carried, Some(ball));
+    assert!(!w.string_end(ball).unwrap().1, "the hand lets go of the string");
+    assert!(swing(&mut w, ball, [2.0, 0.55, 1.6]).contains("error"), "a ball in the mouth is not swung");
+    // Mochi carries it away; the string trails on the floor.
+    run(&mut w, [1, 0, 0, 1, 0, 0], 8);
+    run(&mut w, [2, 1, 0, 1, 0, 0], 15);
+    let (end, _) = w.string_end(ball).unwrap();
+    assert!(end[1] == STRING_REST, "the end lies on the floor");
+    assert!(gap(end, w.pose(ball).unwrap().0) <= STRING_LENGTH + 0.07 + 0.03, "and trails behind: {end:?}");
+    run(&mut w, LET_GO, 3);
+    assert_eq!(w.mochi().carried, None);
+    assert!(swing(&mut w, ball, [2.0, 0.55, 1.6]).contains("ok"), "let go, it is swung again");
+}
+
+#[test]
+fn removing_a_ball_on_a_string_removes_both() {
+    let mut w = World::new(46);
+    let before = w.physics_counts();
+    let ball = ball_on_a_string(&mut w, 2.0, 1.4);
+    hold_string(&mut w, ball, [2.0, 0.55, 1.6], 30, |_| {});
+    assert_eq!(w.physics_counts(), (before.0 + 2, before.1 + 1), "a ball, its string's end and a rope");
+    assert!(w.message(&format!("{{\"remove\": {{\"id\": {ball}}}}}")).contains("ok"));
+    assert_eq!(w.physics_counts(), before, "all three go");
+    assert!(w.thing(ball).is_none() && w.string_end(ball).is_none());
+    assert!(!w.scene_json().contains("tether"));
+    run(&mut w, STAY, 3);
+
+    // The messages refuse what is not a ball on a string.
+    let block = w.put(Kind::Block, 1.0, 1.0);
+    let plain = w.put(Kind::Ball, 1.5, 1.0);
+    assert!(w.message("{\"add\": {\"kind\": \"block\", \"pos\": [1.0, 0.0, 2.0], \"string\": true}}").contains("error"));
+    assert!(swing(&mut w, block, [1.0, 0.5, 1.0]).contains("error"));
+    assert!(swing(&mut w, plain, [1.0, 0.5, 1.0]).contains("error"));
+    assert!(w.message("{\"swing\": {\"id\": 99999, \"pos\": null}}").contains("error"));
+    let long = w.message("{\"add\": {\"kind\": \"ball\", \"pos\": [3.0, 0.0, 2.0], \"string\": true, \"length\": 0.6}}");
+    assert!(long.contains("id"), "{long}");
+}
+
+#[test]
+fn a_ball_on_a_string_is_saved_and_runs_the_same_twice() {
+    let life = || {
+        let mut w = World::new(47);
+        w.place_mochi(0.5, 0.5, 0.0);
+        let ball = ball_on_a_string(&mut w, 2.0, 1.4);
+        for i in 0..200 {
+            let x = 2.0 + 0.3 * (i as f32 * 0.08).sin();
+            swing(&mut w, ball, [x, 0.55, 1.6]);
+            w.step();
+        }
+        (w, ball)
+    };
+    let (mut a, ball) = life();
+    let (b, _) = life();
+    assert_eq!(a.hash(), b.hash(), "the same swings give the same room");
+    let saved = a.save();
+    let c = World::load(&saved).unwrap();
+    let (end, held) = c.string_end(ball).expect("the string is saved");
+    assert!(!held, "a save holds no hand on the string");
+    assert_eq!(end, a.string_end(ball).unwrap().0);
+}
+
+// ----------------------------------------------------------------- the paw
+
+/// A stock thing of `kind` `distance` m from Mochi's middle at `bearing` (to the left of its
+/// heading), on the floor.
+fn in_front(w: &mut World, kind: Kind, distance: f32, bearing: f32) -> u32 {
+    let m = w.mochi();
+    let way = m.heading + bearing;
+    w.put(kind, m.pos[0] + distance * way.sin(), m.pos[2] + distance * way.cos())
+}
+
+/// One hop: the answer holds for one step, then the body rests for `steps` steps. Gives the
+/// events of those steps.
+fn hop_once(w: &mut World, steps: usize) -> Vec<Event> {
+    w.senses();
+    w.act(HOP);
+    w.step();
+    w.act(STAY);
+    for _ in 0..steps {
+        w.step();
+    }
+    w.senses().events
+}
+
+fn told(events: &[Event], e: EventKind) -> Vec<(u32, f32)> {
+    events.iter().filter(|x| x.e == e).map(|x| (x.id, x.v)).collect()
+}
+
+/// The way a thing went over the floor from `from`: its length and its bearing from `heading`.
+fn way_from(w: &World, id: u32, from: [f32; 3], heading: f32) -> (f32, f32) {
+    let p = w.pose(id).unwrap().0;
+    let (dx, dz) = (p[0] - from[0], p[2] - from[2]);
+    ((dx * dx + dz * dz).sqrt(), wrap(dx.atan2(dz) - heading))
+}
+
+#[test]
+fn a_hop_kicks_a_ball_along_the_heading() {
+    let sp = spec();
+    for (heading, bearing) in [(0.0, 0.0), (EAST, 0.5), (-2.3, -0.6)] {
+        let mut w = World::new(40);
+        w.place_mochi(2.0, 1.6, heading);
+        let ball = in_front(&mut w, Kind::Ball, 0.3, bearing);
+        run(&mut w, STAY, 3);
+        let from = w.pose(ball).unwrap().0;
+        let events = hop_once(&mut w, 0);
+        assert_eq!(told(&events, EventKind::Hopped).len(), 1);
+        let v = w.velocity(ball).unwrap();
+        let (dx, dz) = (heading.sin(), heading.cos());
+        let along = v[0] * dx + v[2] * dz;
+        let aside = v[0] * dz - v[2] * dx;
+        assert!(close(along, sp.paw_speed, 0.05), "the ball leaves at {along} m/s along the heading");
+        assert!(aside.abs() < 0.02, "and {aside} m/s across it: the heading gives the way");
+        let mut top: f32 = 0.0;
+        for _ in 0..60 {
+            w.step();
+            top = top.max(w.pose(ball).unwrap().0[1]);
+        }
+        assert!(top < 0.08, "it rolls on the floor: its middle rises to {top} m");
+        let (gone, off) = way_from(&w, ball, from, heading);
+        assert!(gone > 1.0, "it rolls {gone} m in a second");
+        assert!(off.abs() < 0.03, "along the heading: {off} rad off it");
+    }
+}
+
+#[test]
+fn a_paw_reaches_what_lies_within_reach_in_front() {
+    // Beside the heading, beyond reach and behind: the ball stays.
+    for (distance, bearing) in [(0.3, 1.05), (0.45, 0.0), (0.3, PI)] {
+        let mut w = World::new(41);
+        w.place_mochi(2.0, 1.6, 0.0);
+        let ball = in_front(&mut w, Kind::Ball, distance, bearing);
+        run(&mut w, STAY, 3);
+        let from = w.pose(ball).unwrap().0;
+        hop_once(&mut w, 30);
+        let (gone, _) = way_from(&w, ball, from, 0.0);
+        assert!(gone < 0.005, "a ball {distance} m at {bearing} rad moved {gone} m");
+    }
+    // The nearest of two balls in front takes the paw.
+    let mut w = World::new(41);
+    w.place_mochi(2.0, 1.6, 0.0);
+    let near = in_front(&mut w, Kind::Ball, 0.25, 0.6);
+    let far = in_front(&mut w, Kind::Ball, 0.36, -0.2);
+    run(&mut w, STAY, 3);
+    let from = w.pose(far).unwrap().0;
+    hop_once(&mut w, 0);
+    assert!(speed(w.velocity(near).unwrap()) > 1.5, "the nearer ball is kicked");
+    let (gone, _) = way_from(&w, far, from, 0.0);
+    assert!(speed(w.velocity(far).unwrap()) < 0.05 && gone < 0.005, "the farther one is not");
+
+    // Lying, in the hand and in the air, a hop paws nothing.
+    let mut w = World::new(42);
+    w.place_mochi(2.0, 1.6, 0.0);
+    let ball = in_front(&mut w, Kind::Ball, 0.3, 0.0);
+    run(&mut w, LIE, 3);
+    let from = w.pose(ball).unwrap().0;
+    let s = run(&mut w, [1, 1, 1, 1, 0, 1], 5);
+    assert_eq!(happened(&s, EventKind::Hopped), 0, "no hop while lying");
+    assert!(way_from(&w, ball, from, 0.0).0 < 0.005, "and no paw");
+
+    let mut w = World::new(42);
+    w.place_mochi(2.0, 1.6, 0.0);
+    let ball = in_front(&mut w, Kind::Ball, 0.3, 0.0);
+    run(&mut w, STAY, 3);
+    let from = w.pose(ball).unwrap().0;
+    w.lift_mochi(Some([2.0, 0.2, 1.6]));
+    let s = run(&mut w, HOP, 5);
+    assert!(w.lifted() && happened(&s, EventKind::Hopped) == 0, "no hop in the hand");
+    assert!(way_from(&w, ball, from, 0.0).0 < 0.005, "and no paw");
+
+    let mut w = World::new(43);
+    w.place_mochi(2.0, 1.6, 0.0);
+    run(&mut w, STAY, 3);
+    w.act(HOP);
+    for _ in 0..4 {
+        w.step();
+    }
+    assert!(!w.mochi().on_ground, "it is in the air");
+    let ball = in_front(&mut w, Kind::Ball, 0.3, 0.0);
+    let from = w.pose(ball).unwrap().0;
+    w.act(STAY);
+    for _ in 0..40 {
+        w.step();
+    }
+    assert!(way_from(&w, ball, from, 0.0).0 < 0.005, "a thing that comes in reach in the air is not pawed");
+}
+
+#[test]
+fn a_kicked_ball_reaches_the_bowl_it_is_aimed_at() {
+    // Mochi faces the bowl along +x with the ball between them: a hop sends the ball to the bowl.
+    let mut w = World::new(44);
+    w.place_mochi(0.8, 1.6, EAST);
+    let ball = w.put(Kind::Ball, 1.1, 1.6);
+    let bowl = w.put(Kind::Bowl, 2.6, 1.6);
+    run(&mut w, STAY, 3);
+    let at = w.pose(bowl).unwrap().0;
+    hop_once(&mut w, 0);
+    let mut nearest = f32::MAX;
+    for _ in 0..30 {
+        run(&mut w, STAY, 1);
+        let p = w.pose(ball).unwrap().0;
+        nearest = nearest.min(((p[0] - at[0]).powi(2) + (p[2] - at[2]).powi(2)).sqrt());
+    }
+    assert!(nearest < 0.2, "the ball comes within {nearest} m of the bowl's middle");
+
+    // Turned a quarter turn away, the same hop sends it past the bowl.
+    let mut w = World::new(44);
+    w.place_mochi(1.1, 1.3, 0.0);
+    let ball = w.put(Kind::Ball, 1.1, 1.6);
+    let bowl = w.put(Kind::Bowl, 2.6, 1.6);
+    run(&mut w, STAY, 3);
+    let at = w.pose(bowl).unwrap().0;
+    hop_once(&mut w, 0);
+    let mut nearest = f32::MAX;
+    for _ in 0..30 {
+        run(&mut w, STAY, 1);
+        let p = w.pose(ball).unwrap().0;
+        nearest = nearest.min(((p[0] - at[0]).powi(2) + (p[2] - at[2]).powi(2)).sqrt());
+    }
+    assert!(nearest > 1.0, "kicked along +z, the ball stays {nearest} m from the bowl");
+}
+
+#[test]
+fn a_paw_works_each_kind_by_its_rule() {
+    let sp = spec();
+    let fresh = |seed: u64| {
+        let mut w = World::new(seed);
+        w.place_mochi(2.0, 1.6, EAST);
+        w
+    };
+
+    // A radio switches on, then off, once a hop; the body driving into it switches nothing.
+    let mut w = fresh(45);
+    let radio = in_front(&mut w, Kind::Radio, 0.3, 0.0);
+    run(&mut w, STAY, 3);
+    let on = hop_once(&mut w, 40);
+    assert_eq!(told(&on, EventKind::Switched), vec![(radio, 1.0)], "one hop, one switch on");
+    let off = hop_once(&mut w, 40);
+    assert_eq!(told(&off, EventKind::Switched), vec![(radio, 0.0)], "the next hop switches it off");
+    let s = run(&mut w, AHEAD, 10);
+    assert!(s.iter().any(|x| x.touch[0] == 1.0), "it runs into the radio");
+    assert_eq!(happened(&s, EventKind::Switched), 0, "a bump of the body does not switch a radio");
+    assert_eq!(w.thing(radio).unwrap().state, 0.0);
+    assert!(w.thing(radio).unwrap().mass > sp.carry_mass, "a radio is too heavy for the mouth");
+
+    // A hop that flies into a lamp switches it once, and one that flies into a bell rings it once:
+    // the body lands on top of each, and that touch works nothing more.
+    for (kind, e, r) in [(Kind::Lamp, EventKind::Switched, 0.06), (Kind::Bell, EventKind::Rang, 0.05)] {
+        let mut w = fresh(46);
+        let id = in_front(&mut w, kind, 0.3, 0.0);
+        run(&mut w, STAY, 3);
+        w.senses();
+        w.act(AHEAD_HOP);
+        w.step();
+        w.act(AHEAD);
+        let mut nearest = f32::MAX;
+        let mut events = Vec::new();
+        for _ in 0..45 {
+            w.step();
+            let (m, p) = (w.mochi().pos, w.pose(id).unwrap().0);
+            nearest = nearest.min(((m[0] - p[0]).powi(2) + (m[2] - p[2]).powi(2)).sqrt());
+            events.extend(told(&w.senses().events, e));
+        }
+        assert!(nearest < 0.12 + r + 0.01, "the hop flies into the {kind:?}: {nearest} m between middles");
+        assert_eq!(events.len(), 1, "one {e:?} in the hop and its landing: {events:?}");
+        assert_eq!(events[0].0, id);
+    }
+
+    // A lever drops one piece of food.
+    let mut w = fresh(47);
+    let lever = in_front(&mut w, Kind::Lever, 0.3, 0.0);
+    run(&mut w, STAY, 3);
+    let s = hop_once(&mut w, 40);
+    assert_eq!(told(&s, EventKind::Pressed), vec![(lever, 1.0)]);
+    assert_eq!(count(&w, Kind::Food), 1);
+
+    // A bell rings and slides along the heading; a block slides at its own speed.
+    for (kind, mass) in [(Kind::Bell, 0.2), (Kind::Block, 0.15)] {
+        let mut w = fresh(48);
+        let id = in_front(&mut w, kind, 0.3, 0.3);
+        run(&mut w, STAY, 3);
+        let from = w.pose(id).unwrap().0;
+        let s = hop_once(&mut w, 0);
+        let want = sp.paw_speed * (sp.paw_mass / mass).min(1.0);
+        let v = w.velocity(id).unwrap();
+        assert!(close(v[0], want, 0.15) && v[2].abs() < 0.05, "a {kind:?} leaves at {v:?}, want {want} along +x");
+        if kind == Kind::Bell {
+            let rang = told(&s, EventKind::Rang);
+            assert_eq!(rang.len(), 1, "the bell rings");
+            assert!(rang[0].0 == id && close(rang[0].1, want, 1e-4), "{rang:?}");
+        }
+        run(&mut w, STAY, 10);
+        let (gone, off) = way_from(&w, id, from, EAST);
+        assert!(gone > 0.03 && off.abs() < 0.1, "the {kind:?} went {gone} m at {off} rad");
+    }
+
+    // A mouse that stands starts to run along the heading.
+    let mut w = fresh(49);
+    let mouse = in_front(&mut w, Kind::Mouse, 0.3, 0.5);
+    run(&mut w, STAY, 3);
+    let from = w.pose(mouse).unwrap().0;
+    let s = hop_once(&mut w, 0);
+    assert_eq!(told(&s, EventKind::Ran).len(), 1, "the paw starts the mouse");
+    assert_eq!(w.thing(mouse).unwrap().state, 1.0);
+    run(&mut w, STAY, 10);
+    let (gone, off) = way_from(&w, mouse, from, EAST);
+    assert!(gone > 0.3 && off.abs() < PI / 4.0, "the mouse ran {gone} m at {off} rad from the heading");
+
+    // A box and a ramp heavier than the body stand.
+    for kind in [Kind::Box, Kind::Ramp] {
+        let mut w = fresh(50);
+        let id = in_front(&mut w, kind, 0.45, 0.0);
+        run(&mut w, STAY, 3);
+        let from = w.pose(id).unwrap().0;
+        hop_once(&mut w, 40);
+        assert!(way_from(&w, id, from, EAST).0 < 0.005, "the {kind:?} stands");
+    }
+
+    // A box light enough is pushed a little.
+    let mut w = fresh(51);
+    let m = w.mochi();
+    let small = w
+        .add(AddThing::new(Kind::Box, m.pos[0] + 0.3, m.pos[2]).scale([0.2, 0.12, 0.2]))
+        .unwrap();
+    let mass = w.thing(small).unwrap().mass;
+    assert!(mass <= sp.mass, "the small box weighs {mass} kg");
+    run(&mut w, STAY, 3);
+    hop_once(&mut w, 0);
+    let v = w.velocity(small).unwrap();
+    let want = sp.paw_speed * (sp.paw_mass / mass).min(1.0);
+    assert!(close(v[0], want, 0.15), "the small box leaves at {} m/s, want {want}", v[0]);
+
+    // Food, a bowl and a bed in front take no paw.
+    for (kind, distance) in [(Kind::Food, 0.25), (Kind::Bowl, 0.3), (Kind::Bed, 0.5)] {
+        let mut w = fresh(52);
+        let id = in_front(&mut w, kind, distance, 0.0);
+        run(&mut w, STAY, 3);
+        let from = w.pose(id).unwrap().0;
+        let s = hop_once(&mut w, 40);
+        assert!(way_from(&w, id, from, EAST).0 < 0.005, "the {kind:?} stays");
+        assert_eq!(s.len(), told(&s, EventKind::Hopped).len() + told(&s, EventKind::Landed).len());
+    }
 }

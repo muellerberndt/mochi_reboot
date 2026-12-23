@@ -1,0 +1,4 @@
+# The WebAssembly build uses 128-bit SIMD: the kernels are written on its lanes
+# (`src/kernels`), and a build without it calls each lane operation as a function.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

@@ -10,6 +10,13 @@
 //! with the bound `agree` of the contract (`mind.repertoire.agree`): two utterances are alike
 //! at a cosine of `agree` between their keys.
 //!
+//! A spoken take (a hearing that comes with the key of the voice's ear, `voice/KEYS.md`) is
+//! compared first with the takes a trace keeps: the last `kept` spoken takes that joined it. It
+//! is like the trace whose nearest kept take lies at a warped likeness of `spoken_agree` or more
+//! (`mochi_voice::key::likeness`). A spoken take like no trace that keeps takes is compared as a
+//! take with no key is. The code of a trace is the mean of the codes that joined it in either
+//! case: the brain sees no key.
+//!
 //! A born rule, with its constants. Learned: every trace, its depth and so which sounds become
 //! words. The reference is `nursery/repertoire.py`.
 
@@ -17,6 +24,13 @@ use crate::chance::Chance;
 use crate::coding::keyed;
 use crate::num::{dot, sqrt, sum};
 use crate::spec::RepertoireRules;
+use mochi_voice::key::{likeness as warped, WIDTH as KEY_WIDTH};
+
+/// A key the ear gave, as the repertoire takes it: None where it is empty, not a whole number
+/// of frames, or holds a value that is no number.
+pub fn spoken(key: Option<&[f32]>) -> Option<&[f32]> {
+    key.filter(|k| !k.is_empty() && k.len() % KEY_WIDTH == 0 && k.iter().all(|v| v.is_finite()))
+}
 
 /// What an utterance is compared by: its key (`contract.keyed`).
 pub fn key(code: &[f64]) -> Vec<f64> {
@@ -56,6 +70,8 @@ pub struct Repertoire<C> {
     pub take: f64,
     pub most: usize,
     pub traces: usize,
+    pub kept: usize,
+    pub spoken_agree: f64,
     /// Where the chance of a take-up and the draw of a word come from.
     pub chance: C,
     /// Each trace as the brain takes it.
@@ -66,6 +82,8 @@ pub struct Repertoire<C> {
     pub depth: Vec<f64>,
     /// Whether each trace is a word.
     pub word: Vec<bool>,
+    /// Each trace's last spoken takes, each a key of whole frames.
+    pub takes: Vec<Vec<Vec<f32>>>,
     /// Utterances heard.
     pub heard: u64,
     /// The trace of the last utterance heard.
@@ -81,14 +99,37 @@ impl<C: Chance> Repertoire<C> {
             take: rules.take,
             most: rules.most,
             traces: rules.traces,
+            kept: rules.kept,
+            spoken_agree: rules.spoken_agree,
             chance,
             codes: Vec::new(),
             keys: Vec::new(),
             depth: Vec::new(),
             word: Vec::new(),
+            takes: Vec::new(),
             heard: 0,
             last: None,
         }
+    }
+
+    /// The trace like a take: a spoken take (`key`) is first compared with the kept takes of
+    /// the traces that keep any; then the code. None where none is.
+    pub fn like_take(&self, code: &[f64], key: Option<&[f32]>) -> Option<usize> {
+        if let (Some(key), false) = (spoken(key), self.codes.is_empty()) {
+            let mut best: Option<(usize, f64)> = None;
+            for (k, takes) in self.takes.iter().enumerate() {
+                let near = takes.iter().map(|take| warped(key, take)).fold(f64::NEG_INFINITY, f64::max);
+                if !takes.is_empty() && best.map_or(true, |(_, most)| near > most) {
+                    best = Some((k, near));
+                }
+            }
+            if let Some((k, near)) = best {
+                if near >= self.spoken_agree {
+                    return Some(k);
+                }
+            }
+        }
+        self.like(code)
     }
 
     /// The trace like `code`, None where none is.
@@ -119,6 +160,12 @@ impl<C: Chance> Repertoire<C> {
     /// One utterance heard. Gives whether it was taken up as a word at this hearing. `follow`
     /// is the memory kept trace by trace with this repertoire.
     pub fn hear(&mut self, code: &[f64], follow: &mut dyn Follow) -> bool {
+        self.hear_take(code, None, follow)
+    }
+
+    /// One utterance heard, with the key of the spoken take where the ear gives one.
+    pub fn hear_take(&mut self, code: &[f64], said: Option<&[f32]>, follow: &mut dyn Follow) -> bool {
+        let said = spoken(said);
         assert_eq!(code.len(), self.width, "a heard code has the repertoire's width");
         self.last = None;
         if !code.iter().any(|v| *v != 0.0) {
@@ -128,7 +175,7 @@ impl<C: Chance> Repertoire<C> {
         for d in self.depth.iter_mut() {
             *d *= self.fade;
         }
-        let k = match self.like(code) {
+        let k = match self.like_take(code, said) {
             None => {
                 if self.codes.len() >= self.traces {
                     // the shallowest trace that is no word goes
@@ -145,12 +192,14 @@ impl<C: Chance> Repertoire<C> {
                     self.keys.remove(gone);
                     self.depth.remove(gone);
                     self.word.remove(gone);
+                    self.takes.remove(gone);
                     follow.gone(gone);
                 }
                 self.codes.push(code.to_vec());
                 self.keys.push(key(code));
                 self.depth.push(1.0);
                 self.word.push(false);
+                self.takes.push(Vec::new());
                 follow.new_trace();
                 self.codes.len() - 1
             }
@@ -166,6 +215,12 @@ impl<C: Chance> Repertoire<C> {
                 k
             }
         };
+        if let Some(said) = said {
+            let takes = &mut self.takes[k];
+            takes.push(said.to_vec());
+            let over = takes.len().saturating_sub(self.kept);
+            takes.drain(..over);
+        }
         self.last = Some(k);
         if self.word[k] || self.chance.uniform() >= (self.take * (self.depth[k] * self.depth[k])).min(1.0) {
             return false;

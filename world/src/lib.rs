@@ -30,6 +30,6 @@ pub use nursery::Script;
 pub use senses::{cell_centre, Seen, Senses};
 pub use spec::{spec, Spec};
 pub use world::{
-    AddThing, Event, EventKind, Hand, Mochi, Pay, Thing, World, EVENT_NAMES, FIRST_ID, HAND_ID,
-    HAND_TREAT_ID, LIGHT_ID,
+    AddThing, Event, EventKind, Hand, Mochi, Pay, Tether, Thing, World, EVENT_NAMES, FIRST_ID,
+    HAND_ID, HAND_TREAT_ID, LIGHT_ID,
 };

@@ -66,7 +66,7 @@ keys of the utterances the ear cuts. `keys` reads those and a file of rules, a r
 and writes the likeness of every pair of one speaker's utterances under each rule. The two
 scripts need `numpy`. The repository holds no recordings.
 
-The wasm file is 165,479 bytes (64,582 gzipped). It imports nothing and exports `memory` and
+The wasm file is 165,872 bytes (64,795 gzipped). It imports nothing and exports `memory` and
 the functions listed under [C functions](#c-functions).
 
 ## Files
@@ -214,8 +214,41 @@ pass through the wasm build in about 0.1 s (Node, on a loaded laptop).
 
 ## The voice
 
-`say(code, voice)` renders one ear code as 0.55 to 0.9 s of sound at 24 kHz. The same code and
+`say(code, voice)` renders one ear code as 0.52 to 0.74 s of sound at 24 kHz. The same code and
 voice give the same samples.
+
+### The sweet voice
+
+`say` speaks in the sweet voice (`Tuning::default()`). The vocoder it replaced
+(`Tuning::vocoder()`, voices from `VOCODER_LIMITS`) filled every band its harmonics left empty
+with noise, and a high voice leaves most of the bands under its pitch empty: 45 % of its energy
+was hiss under the tone, which sounds like a whisper. Its melody fell at the end of a word and
+its vibrato reached 0.6 semitones at 5 Hz. The sweet voice changes four things:
+
+- under 2 kHz a band keeps a tenth of that noise (`hush`), and the harmonics that reach the
+  band carry the rest;
+- the harmonics start at spread phases (Schroeder's), which gives a round tone where a pulse
+  train buzzes;
+- the melody rises, falls a little and rises again over the last 30 % of the word, and a loud
+  stretch lifts it more (`stress` 0.45, `fall` 0.1, `lilt` 0.45);
+- the voices are quicker, with a wider melody, little breath, a light vibrato and a mouth no
+  larger than a person's (`LIMITS`).
+
+`examples/sweet.rs` compares the two. Fifteen words in the player's voice are said back by the
+voices of seeds 1 to 12 and heard by the ear; a word counts as heard when its code comes back
+nearest to its own word's code:
+
+| | heard as its word | cosine to the word | pulse train's share of the energy | a word |
+|---|---|---|---|---|
+| sweet voice | 93.3 % | 0.949 | 85 % | 0.65 s |
+| vocoder | 93.3 % | 0.979 | 55 % | 0.72 s |
+
+The noise in the low bands carries the code's levels where a high voice has no harmonic. With
+none of it (`hush` 0) the sweet voice is 99 % tone and its words are heard as theirs in 56 % of
+the cases at pitches of 300 to 500 Hz, 86 % at 240 to 380 Hz; a tenth of it restores 93.3 % at
+every pitch range tried up to 270 to 440 Hz. The spread phases and the melody change neither
+number. The example also writes listening samples of both voices, with a page that plays them
+side by side.
 
 ### A voice's parameters
 
@@ -224,16 +257,20 @@ Each draw is `u = unit()`, a number from 0 to 1.
 
 | # | field | range | draw | what it is |
 |---|---|---|---|---|
-| 0 | `pitch` | 280 to 520 Hz | `280 * (520 / 280)^u` | base pitch |
-| 1 | `range` | 1.5 to 6 semitones | `1.5 + 4.5 u` | how far the pitch moves over a word |
-| 2 | `breath` | 0.05 to 0.35 | `0.05 + 0.3 u` | the share of noise in a band that holds harmonics |
-| 3 | `vibrato_rate` | 5 to 9 Hz | `5 + 4 u` | |
-| 4 | `vibrato_depth` | 0.1 to 0.6 semitones | `0.1 + 0.5 u` | |
-| 5 | `formant` | 0.9 to 1.25 | `0.9 + 0.35 u` | the factor on the band edges: above 1 a smaller mouth |
-| 6 | `speed` | 0.8 to 1.3 | `0.8 + 0.5 u` | a word lasts `0.70 s / speed` |
+| 0 | `pitch` | 270 to 440 Hz | `270 * (440 / 270)^u` | base pitch |
+| 1 | `range` | 3 to 7 semitones | `3 + 4 u` | how far the pitch moves over a word |
+| 2 | `breath` | 0.02 to 0.12 | `0.02 + 0.1 u` | the share of noise in a band that holds harmonics |
+| 3 | `vibrato_rate` | 5.5 to 8 Hz | `5.5 + 2.5 u` | |
+| 4 | `vibrato_depth` | 0.05 to 0.25 semitones | `0.05 + 0.2 u` | |
+| 5 | `formant` | 1 to 1.25 | `1 + 0.25 u` | the factor on the band edges: above 1 a smaller mouth |
+| 6 | `speed` | 0.95 to 1.35 | `0.95 + 0.4 u` | a word lasts `0.70 s / speed` |
+
+These are `LIMITS`. The vocoder's voices (`VOCODER_LIMITS`) range over pitch 280 to 520 Hz,
+range 1.5 to 6 semitones, breath 0.05 to 0.35, vibrato 5 to 9 Hz and 0.1 to 0.6 semitones,
+formant 0.9 to 1.25 and speed 0.8 to 1.3, drawn the same way (`Voice::from_seed_within`).
 
 `Voice::params()` gives the seven as `[f32; 7]` and `Voice::from_params` reads them back, each
-held inside its range. An eighth field, `thin` (0 to 1), is drawn by no seed and is 0 unless a
+held inside its range of `LIMITS`. An eighth field, `thin` (0 to 1), is drawn by no seed and is 0 unless a
 caller sets it. See [Thinness](#thinness).
 
 The random source is mulberry32 (`src/rng.rs`). A page can repeat the draws:
@@ -254,28 +291,32 @@ function mulberry32(seed) {
 ### From a code to sound
 
 1. **Levels.** The code's largest value becomes level 0 and its smallest 6.5 nats (28 dB) below.
-   The 16 frames are stretched over the word's 10 ms frames (54 to 88 of them) by straight
+   The 16 frames are stretched over the word's 10 ms frames (52 to 74 of them) by straight
    lines.
-2. **Pitch.** `pitch * 2^(semitones / 12)` with `semitones = range * (arc + 0.2 * stress) +
-   vibrato`. The arc rises and falls over the word, the stress follows the word's loudness, and
-   the vibrato sets in over the first 120 ms.
-3. **Sources.** A glottal pulse train (the harmonics of the pitch, the k-th at `1 / k`, up to
-   0.42 of the sample rate) and white noise. The noise's draw is read from the code and the
-   voice.
+2. **Pitch.** `pitch * 2^(semitones / 12)` with `semitones = range * (arc + 0.45 * stress) +
+   vibrato`. The arc, `(0.5 sin(PI u^0.7) - 0.1 u + 0.45 e) / 0.75` over the word's span `u`
+   from 0 to 1, rises, falls and rises again: `e` grows smoothly from 0 to 1 over the last 30 %
+   of the word. The stress follows the word's loudness, and the vibrato sets in over the first
+   120 ms.
+3. **Sources.** The harmonics of the pitch, the k-th at `1 / k` and starting at the phase
+   `-PI k (k - 1) / K` of the K harmonics up to 0.42 of the sample rate, and white noise. The
+   noise's draw is read from the code and the voice.
 4. **Filter bank.** 13 bands on the ear's band centres times `formant`, each two band-pass
    filters in a row, every other band turned over so that neighbours add where they cross.
 5. **Shares.** A band between two harmonics of a high voice, or below its pitch, holds little
-   of the pulse train. Each band takes the pulse train at the share
-   `(1 - breath_b) * fill / (fill + 0.05)` and noise for the rest. `fill` is read from where
-   the harmonics lie in the band (1 for one harmonic at its centre) and
-   `breath_b = min(0.95, breath * (0.5 + centre / 4000 Hz))`.
+   of the harmonics. With `filled = fill / (fill + 0.05)` each band takes the harmonics at the
+   share `1 - breath_b * filled - empty * (1 - filled)` and noise for the rest. `fill` is read
+   from where the harmonics lie in the band (1 for one harmonic at its centre),
+   `breath_b = min(0.95, breath * (0.5 + centre / 4000 Hz))`, and `empty` is 0.1 for a band
+   centred under 2 kHz and 1 above.
 6. **A loop over the levels.** The sound is rendered, measured by the ear's front end on the
    voice's own band edges, and each band's gain is corrected frame by frame, three times.
 7. **Envelope.** A fade in over 10 ms and out over 25 ms, the peak at 0.7.
 
-`voice::render(code, voice, &Tuning)` is `say` with the values of steps 1, 4, 5 and 6 open
-(`Tuning::default()` holds those above) and gives the pulse train's share of the energy beside
-the samples.
+`voice::render(code, voice, &Tuning)` is `say` with the values of steps 1 to 6 and the voices'
+limits open (`Tuning::default()` holds those above, `Tuning::vocoder()` the vocoder's: a pulse
+train, a melody `(0.5 sin(PI u^0.7) - 0.35 u) / 0.75` with stress 0.2, `empty` 1 in every band)
+and gives the pulse train's share of the energy beside the samples.
 
 ### The round trip
 
@@ -286,9 +327,14 @@ in the player's voice. Voices: seeds 1 to 10.
 
 | codes | mean | worst | at 0.8 or above |
 |---|---|---|---|
-| random smooth codes | 0.917 | 0.737 | 495 of 500 |
-| word codes | 0.979 | 0.940 | 300 of 300 |
-| all | 0.940 | 0.737 | 795 of 800 |
+| random smooth codes | 0.759 | 0.524 | 155 of 500 |
+| word codes | 0.947 | 0.886 | 300 of 300 |
+| all | 0.830 | 0.524 | 455 of 800 |
+
+The vocoder (`Tuning::vocoder()` with `VOCODER_LIMITS`) gave 0.917, 0.979 and 0.940, with 795
+of 800 at 0.8 or above. The sweet voice gives up the random codes: the hush below 2 kHz takes
+the noise out of bands that hold no harmonic, and a random code puts level there. Words keep
+their energy where the harmonics are, and every word code stays above 0.8.
 
 The clip pushed through a new streaming ear and cut by it (`Ear::push`, `flush`) gives the same
 numbers to the third decimal, and each of the 800 clips comes back as exactly one utterance. A
@@ -297,17 +343,18 @@ cases. The Cadence library's bound records take two sounds at a cosine of 0.8 or
 sound, which is why that count is in the table.
 
 The formant shift decides how far the round trip holds. With `formant` 1 the ear hears the
-levels it gave. With another value it hears them moved along the frequency axis, as a smaller
-or a larger mouth would move them. One voice with the other parameters in the middle of their
-ranges (mean cosine):
+levels it gave. With a larger value it hears them moved up the frequency axis, as a smaller
+mouth would move them. One voice with the other parameters in the middle of their ranges
+(mean cosine; the sweet voice's formant starts at 1):
 
-| `formant` | 0.90 | 1.00 | 1.10 | 1.15 | 1.20 | 1.25 |
-|---|---|---|---|---|---|---|
-| random smooth codes | 0.878 | 0.958 | 0.896 | 0.844 | 0.780 | 0.711 |
-| word codes | 0.982 | 0.993 | 0.974 | 0.961 | 0.947 | 0.930 |
+| `formant` | 1.00 | 1.10 | 1.15 | 1.20 | 1.25 |
+|---|---|---|---|---|---|
+| random smooth codes | 0.855 | 0.764 | 0.708 | 0.646 | 0.590 |
+| word codes | 0.977 | 0.953 | 0.941 | 0.930 | 0.918 |
 
-The other values of the tuning move the mean by about 0.01: the dynamic range from 5 to 8 nats,
-the filters' width from 0.7 to 1.4, 2 to 7 rounds of the loop, `noise_fill` from 0.01 to 0.15.
+In the vocoder the other values of the tuning moved the mean by about 0.01: the dynamic range
+from 5 to 8 nats, the filters' width from 0.7 to 1.4, 2 to 7 rounds of the loop, `noise_fill`
+from 0.01 to 0.15.
 
 ### The voice's own ear
 
@@ -317,28 +364,33 @@ gets the code it said whatever its mouth:
 
 | codes | mean | worst | at 0.8 or above |
 |---|---|---|---|
-| random smooth codes | 0.953 | 0.868 | 500 of 500 |
-| word codes | 0.989 | 0.969 | 300 of 300 |
+| random smooth codes | 0.826 | 0.638 | 338 of 500 |
+| word codes | 0.968 | 0.931 | 300 of 300 |
+
+The vocoder gave 0.953 and 0.989 here.
 
 `hear` is the ear every other sound is heard with, and the numbers of the round trip above are
 its numbers.
 
 ### Thinness
 
-A band below the voice's pitch holds no harmonic, so the vocoder fills it with noise at the
-code's level. For a word with close vowels (i, u) most of the code's energy lies in the lowest
-bands. Over the round trip's codes the pulse train carries 0.61 of the energy for random codes
-and 0.52 for word codes, and noise carries the rest.
+A band below the voice's pitch holds no harmonic. The vocoder filled it with noise at the
+code's level, and over the round trip's codes its pulse train carried 0.61 of the energy for
+random codes and 0.52 for word codes. The sweet voice hushes that noise, and the pulse train
+carries 0.86 and 0.84.
 
 `Voice::thin` from 0 to 1 lowers the bands below the pitch: at 1 a band more than half an octave
 below the pitch is lowered by 2 nats an octave, 2 nats (9 dB) at most. The pulse train's share
-rises to 0.68 for both kinds of codes, and the round trip moves away from the code:
+rises to 0.88 and 0.89:
 
 | codes, `thin` 1 | mean | worst | at 0.8 or above |
 |---|---|---|---|
-| random smooth codes | 0.860 | 0.670 | 445 of 500 |
-| word codes | 0.940 | 0.872 | 300 of 300 |
-| all | 0.890 | 0.670 | 745 of 800 |
+| random smooth codes | 0.780 | 0.571 | 196 of 500 |
+| word codes | 0.917 | 0.823 | 300 of 300 |
+| all | 0.831 | 0.571 | 496 of 800 |
+
+Through the voice's own ear the thin voice gives 0.908 for random codes and 0.980 for words. A
+word said thin is heard nearest to its own code among the 30 words in 290 of 300 cases.
 
 `say` takes the thinness from the voice, and `from_seed` gives 0. The `samples` example writes
 every Mochi file at 0 and at 1 (`-thin`) so that a listener can choose.
@@ -628,6 +680,11 @@ function say(values) {
 
 ## Listening samples
 
+`cargo run --release --example sweet -- <out_dir>` writes five words and three made-up codes
+said back by the voices of seeds 1 to 6, in the sweet voice and in the vocoder, with an
+`index.html` that plays them side by side, and prints the comparison of
+[The sweet voice](#the-sweet-voice).
+
 `cargo run --release --example samples -- <out_dir>` writes 16-bit mono WAV files at 24 kHz:
 three made-up words of two, three and four syllables in the player's voice, and each said back
 by the Mochi voices of seeds 3, 6 and 9 through the whole loop (the word's sound, the ear's code
@@ -637,12 +694,13 @@ and the pulse train's share of its energy. The files belong outside the reposito
 ## Limits
 
 - The numbers here are of codes and energies. How the voices sound to a person is for a
-  listener to judge, with the files of the `samples` example.
-- A voice with a formant shift above about 1.2 returns random smooth codes at a mean cosine
-  under 0.8 through the standard ear (0.71 at 1.25). Word codes hold at 0.93. `hear_own` holds
-  at 0.95 and 0.99.
-- Bands below the voice's pitch sound as noise. `thin` lowers them at the cost of about 0.05 of
-  mean round-trip cosine.
+  listener to judge, with the files of the `samples` and `sweet` examples.
+- The sweet voice returns random smooth codes at a mean cosine of 0.76 through the standard ear
+  and 0.83 through `hear_own` (0.59 at formant 1.25). Word codes hold at 0.95 and 0.97. A
+  Mochi that binds what it says to what it hears does so on word-like codes; babble with level
+  in the hushed bands comes back changed.
+- `thin` lowers the bands below the pitch at the cost of 0.03 of mean round-trip cosine on
+  word codes.
 - The ear code does not keep a word's length, and two different words lie at a median cosine
   of 0.74. A cosine of 0.8 calls a quarter of the pairs of different words one word. The
   nursery's rule takes each band's mean and each frame's level out of the code and compares

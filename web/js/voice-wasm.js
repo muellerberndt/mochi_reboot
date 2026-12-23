@@ -12,6 +12,7 @@
 import { EAR_CODE } from './contract.js';
 
 export const VOICE_FILE = 'wasm/mochi_voice.wasm';
+export const KEY_WIDTH = 26;     // values of a frame of a take's key
 
 export const VOICE_EXPORTS = {
   memory: 'memory',
@@ -23,13 +24,21 @@ export const VOICE_EXPORTS = {
   voiceOf: 'voice_from_seed',    // (seed, out 7 f32*): the voice of a seed
   say: 'voice_say',              // (code f32*, voice f32*, out address u32*, out count u32*): an ear code as sound
   speak: 'word_speak',           // (text u8*, bytes, variation seed, out address u32*, out count u32*): a word as sound
+  earNew: 'ear_new',             // (sample rate) -> ear: an ear that cuts utterances from a stream
+  earPush: 'ear_push',           // (ear, samples f32*, count) -> utterances waiting
+  earFlush: 'ear_flush',         // (ear) -> utterances waiting: the one being heard ends here
+  earTake: 'ear_take',           // (ear, out code f32*) -> milliseconds of the oldest waiting utterance, 0 for none
+  keyLen: 'ear_key_len',         // (ear) -> values of the key of the utterance last taken
+  key: 'ear_key',                // (ear, out key f32*): that key, KEY_WIDTH values a frame
+  earDrop: 'ear_drop',           // (ear)
+  keyWidth: 'key_width',         // () -> values of a frame of a key: 26
 };
 
 const VOICE_VALUES = 7;
 
 /**
  * Loads the module. Resolves to null when the file is missing; throws when it is there and unusable.
- * The result: { rate, hear(pcm, sampleRate), speak(text, variation), voiceOf(seed), say(code, voice) }.
+ * The result: { rate, hear(pcm, sampleRate), keyOf(pcm, sampleRate), speak(text, variation), voiceOf(seed), say(code, voice) }.
  */
 export async function loadVoice(url = new URL(`../${VOICE_FILE}`, import.meta.url)) {
   let response;
@@ -50,6 +59,8 @@ export async function loadVoice(url = new URL(`../${VOICE_FILE}`, import.meta.ur
   const u32 = at => new Uint32Array(x.memory.buffer, at, 2);
   const rate = x.rate();
   const pair = x.alloc(8), codeAt = x.alloc(EAR_CODE * 4), voiceAt = x.alloc(VOICE_VALUES * 4);
+  let ear = null;                                    // the ear that cuts takes and keys them (keyOf)
+  if (x.keyWidth() !== KEY_WIDTH) throw new Error(`${VOICE_FILE} keys ${x.keyWidth()} values a frame, the page ${KEY_WIDTH}`);
 
   function put(values) {
     const at = x.alloc(values.length * 4);
@@ -75,6 +86,34 @@ export async function loadVoice(url = new URL(`../${VOICE_FILE}`, import.meta.ur
       const ms = x.hear(at, pcm.length, sampleRate, codeAt);
       x.release(at, pcm.length * 4);
       return ms ? Float32Array.from(f32(codeAt, EAR_CODE)) : null;
+    },
+    /**
+     * The key of a take (voice/KEYS.md): the frames of the utterance the ear cuts from the samples,
+     * KEY_WIDTH values a frame, which the mind compares with the takes a word keeps. Of a clip that
+     * holds several utterances, the longest. Null for a clip with none. One ear hears every clip at
+     * one rate, so it knows the room's level from the clips before.
+     */
+    keyOf(pcm, sampleRate) {
+      if (!pcm || !pcm.length) return null;
+      if (!ear || ear.rate !== sampleRate) {
+        if (ear) x.earDrop(ear.handle);
+        ear = { handle: x.earNew(sampleRate), rate: sampleRate };
+      }
+      const at = put(pcm);
+      x.earPush(ear.handle, at, pcm.length);
+      x.release(at, pcm.length * 4);
+      let waiting = x.earFlush(ear.handle), best = null, longest = 0;
+      while (waiting-- > 0) {
+        const ms = x.earTake(ear.handle, codeAt);
+        const n = x.keyLen(ear.handle);
+        if (!ms || !n || ms <= longest) continue;
+        const keyAt = x.alloc(n * 4);
+        x.key(ear.handle, keyAt);
+        best = Float32Array.from(f32(keyAt, n));
+        x.release(keyAt, n * 4);
+        longest = ms;
+      }
+      return best;
     },
     /** A word in letters as sound at `rate`. Empty for a text with no syllable. */
     speak(text, variation = 0) {
