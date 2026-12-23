@@ -2,6 +2,8 @@
 
 This folder is the whole site: one page with Mochi's room, and a gallery of looks. It is made of static files. Any static host serves it as it is, and there is no build step.
 
+The workflow `.github/workflows/pages.yml` publishes this folder to GitHub Pages on every push to `main` that changes it: https://floatingpragma.ai/mochi_reboot/
+
 Mochi's room and Mochi's mind are WebAssembly modules that live in `wasm/`. The JavaScript here draws the room, takes the player's input, plays and records sound, and stores the pet. It holds no rules of the game and none of Mochi's behaviour.
 
 ## See it
